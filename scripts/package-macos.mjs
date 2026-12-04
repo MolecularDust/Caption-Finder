@@ -10,8 +10,10 @@ import {
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
-if (process.platform !== "darwin" || process.arch !== "arm64")
-  throw Error("This packaging workflow currently targets macOS Apple Silicon.");
+if (process.platform !== "darwin" || !["arm64", "x64"].includes(process.arch))
+  throw Error("This packaging workflow requires macOS Apple Silicon or Intel.");
+const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+const diskName = `Caption-Finder_${version}_macOS_${process.arch}.dmg`;
 function run(cmd, args, options = {}) {
   const r = spawnSync(cmd, args, { stdio: "inherit", ...options });
   if (r.status !== 0) throw Error(`${cmd} failed (${r.status})`);
@@ -108,7 +110,7 @@ run("codesign", [
   join(staging, "Caption Finder.app"),
 ]);
 symlinkSync("/Applications", join(staging, "Applications"));
-const image = join(temporary, "Caption Finder_0.1.0_aarch64.dmg");
+const image = join(temporary, diskName);
 run("hdiutil", [
   "create",
   "-volname",
@@ -122,10 +124,10 @@ run("hdiutil", [
 run("hdiutil", ["verify", image]);
 const destination = resolve("src-tauri/target/release/bundle/dmg");
 mkdirSync(destination, { recursive: true });
-const finalImage = join(destination, "Caption Finder_0.1.0_aarch64.dmg");
+const finalImage = join(destination, diskName);
 renameSync(image, finalImage);
 const hashes = {
-  target: "aarch64-apple-darwin",
+  target: process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin",
   signing: "ad-hoc hardened runtime",
   libraryValidationException: "yt-dlp only; user-approved",
   deno: "JIT disabled",
@@ -135,7 +137,7 @@ for (const name of ["caption-finder", "yt-dlp", "ffmpeg", "ffprobe", "deno"])
   hashes.files[name] = createHash("sha256")
     .update(readFileSync(pathOf(name)))
     .digest("hex");
-hashes.files["Caption Finder_0.1.0_aarch64.dmg"] = createHash("sha256")
+hashes.files[diskName] = createHash("sha256")
   .update(readFileSync(finalImage))
   .digest("hex");
 writeFileSync(

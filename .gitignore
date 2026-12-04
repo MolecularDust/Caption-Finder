@@ -38,3 +38,8 @@ docs/TEST_RESULTS.md
 
 dist-portable/
 dist-installer/
+
+# Cross-platform release staging
+dist-release/
+dist-linux/
+__pycache__/
