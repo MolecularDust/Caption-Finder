@@ -62,6 +62,14 @@ pub fn connection_reset(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     t.contains("-10054") || t.contains("connection reset") || ffmpeg_exit(text) == Some(-10054)
 }
+pub fn playback_challenge_failure(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("n challenge solving failed")
+        || t.contains("signature solving failed")
+        || t.contains("signature extraction failed")
+        || t.contains("the page needs to be reloaded")
+        || t.contains("no supported javascript runtime could be found")
+}
 pub fn ffmpeg_exit(text: &str) -> Option<i64> {
     let lower = text.to_ascii_lowercase();
     let tail = lower.split_once("ffmpeg exited with code ")?.1;
@@ -97,6 +105,7 @@ struct Record {
     ffmpeg_exit: Option<i64>,
     connection_reset: bool,
     certificate_failure: bool,
+    playback_challenge_failure: bool,
     cookie_access_failure: bool,
     cookie_database_copy_failure: bool,
     cookie_decryption_failure: bool,
@@ -135,6 +144,7 @@ fn record(stage: Stage, s: &Settings, code: Option<i32>, stderr: &str) -> Record
         ffmpeg_exit: ffmpeg_exit(stderr),
         connection_reset: connection_reset(stderr),
         certificate_failure: t.contains("certificate verify failed"),
+        playback_challenge_failure: playback_challenge_failure(stderr),
         cookie_database_copy_failure: t.contains("could not copy") && t.contains("cookie"),
         cookie_decryption_failure: t.contains("failed to decrypt")
             || t.contains("cookie decryption failed"),
@@ -196,6 +206,17 @@ fn write_record(directory: &std::path::Path, entry: &Record) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn classifies_playback_challenges_without_logging_raw_details() {
+        let text = "WARNING: n challenge solving failed: a.addOnDisposeCallback is not a function\nERROR: The page needs to be reloaded. Cookie: SECRET https://host/?token=SECRET";
+        let entry = record(Stage::Download, &Settings::default(), Some(1), text);
+        assert!(entry.playback_challenge_failure);
+        assert!(!playback_challenge_failure("ERROR: Requested format is not available"));
+        let json = serde_json::to_string(&entry).unwrap();
+        for secret in ["SECRET", "https://", "addOnDisposeCallback"] {
+            assert!(!json.contains(secret));
+        }
+    }
     #[test]
     fn distinguishes_http_status_from_windows_process_status_and_secrets() {
         assert_eq!(

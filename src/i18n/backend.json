@@ -79,6 +79,7 @@
   "Invalid video id",
   "Live videos are not supported; choose a finished video",
   "Media operation failed. Check connectivity, video availability, and media tool versions. No automatic whole-video fallback was attempted.",
+  "YouTube playback verification failed. Update Caption Finder, then retry. No whole-video fallback was attempted.",
   "No caption events",
   "No original automatic captions in this language. Translations are not used.",
   "No subtitle output",
