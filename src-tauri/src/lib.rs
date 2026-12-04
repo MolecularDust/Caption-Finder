@@ -159,6 +159,8 @@ fn safe_error(text: &str) -> String {
         || t.contains("keychain") && t.contains("error")
     {
         "Browser cookies are unavailable. Check the browser installation, browser permissions, and cookie store (close the browser first on Windows; Chromium encryption may require importing a Netscape cookies file); alternatively import a Netscape cookies file.".into()
+    } else if diagnostics::playback_challenge_failure(text) {
+        "YouTube playback verification failed. Update Caption Finder, then retry. No whole-video fallback was attempted.".into()
     } else if t.contains("sign in")
         || t.contains("http error 403")
         || t.contains("403 forbidden")
@@ -1447,6 +1449,21 @@ pub fn run() {
 #[cfg(test)]
 mod error_tests {
     use super::*;
+    #[test]
+    fn playback_challenge_failure_is_actionable_without_exposing_raw_output() {
+        for raw in [
+            "WARNING: [youtube] n challenge solving failed: TypeError: a.addOnDisposeCallback is not a function\nERROR: [youtube] c7Ap40N5vVs: The page needs to be reloaded. Cookie: SECRET https://host/?token=SECRET",
+            "ERROR: [youtube] The page needs to be reloaded.",
+            "WARNING: No supported JavaScript runtime could be found.",
+        ] {
+            let message = safe_error(raw);
+            assert!(message.contains("YouTube playback verification failed"));
+            assert!(message.contains("Update Caption Finder"));
+            assert!(!message.contains("SECRET"));
+            assert!(!message.contains("https://"));
+        }
+        assert!(safe_error("ERROR: HTTP Error 429: Too Many Requests\nThe page needs to be reloaded.").contains("rate-limited"));
+    }
     #[test]
     fn authentication_advice_is_not_a_cookie_extraction_failure() {
         assert!(safe_error(
