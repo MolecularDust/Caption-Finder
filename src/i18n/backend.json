@@ -25,6 +25,7 @@
   "Cannot start caption worker",
   "Cannot start yt-dlp",
   "Caption request: {message}",
+  "Choose a caption language in Account & Settings; the original language could not be determined.",
   "Choose a finished video with a finite duration.",
   "Choose an existing destination folder",
   "Completed file is unavailable",
