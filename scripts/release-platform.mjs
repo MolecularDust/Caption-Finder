@@ -1,10 +1,12 @@
 export function releasePlatform(platform, arch) {
-  const os = { win32: "Windows", darwin: "macOS", linux: "Linux" }[platform];
+  const os = { win32: "Windows", darwin: "MacOS", linux: "Linux" }[platform];
   const cpu = { x64: "x64", x86_64: "x64", arm64: "arm64", aarch64: "arm64" }[
     arch
   ];
   if (!os || !cpu)
     throw Error(`Unsupported desktop platform: ${platform}/${arch}`);
+  if (platform === "darwin")
+    return `${os}-${cpu === "x64" ? "Intel" : "Apple-Silicon"}`;
   return `${os}_${cpu}`;
 }
 export function artifactName(platform, arch, version) {

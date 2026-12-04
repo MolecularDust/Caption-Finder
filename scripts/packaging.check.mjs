@@ -8,12 +8,20 @@ test("six desktop targets produce distinct versioned, OS-labelled package names"
   assert.equal(new Set(names).size, 6);
   assert.ok(
     names.every(
-      (name) => name.includes("0.1.1") && /Windows|macOS|Linux/.test(name),
+      (name) => name.includes("0.1.1") && /Windows|MacOS|Linux/.test(name),
     ),
   );
   assert.equal(
     artifactName("linux", "aarch64", "0.1.1"),
     artifactName("linux", "arm64", "0.1.1"),
+  );
+  assert.equal(
+    artifactName("darwin", "x64", "0.1.2"),
+    "Caption-Finder-Installer_0.1.2_MacOS-Intel.dmg",
+  );
+  assert.equal(
+    artifactName("darwin", "arm64", "0.1.2"),
+    "Caption-Finder-Installer_0.1.2_MacOS-Apple-Silicon.dmg",
   );
 });
 test("unsupported architectures and invalid versions are rejected", () => {
