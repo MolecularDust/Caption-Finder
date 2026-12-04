@@ -292,7 +292,8 @@ mod network_tests {
                         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                         .unwrap();
                     let mut request = [0; 4096];
-                    stream.read(&mut request).unwrap();
+                    let request_len = stream.read(&mut request).unwrap();
+                    assert!(request_len > 0, "caption request should not be empty");
                     let body = r#"{"events":[{"tStartMs":1000,"dDurationMs":2000,"segs":[{"utf8":"the example"}]}]}"#;
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
                     return true;
