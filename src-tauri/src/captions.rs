@@ -172,7 +172,8 @@ fn download_track(
     let info = dir.0.join("video.info.json");
     std::fs::write(
         &info,
-        serde_json::to_vec(&v).map_err(|_| "Invalid metadata")?,
+        serde_json::to_vec(&caption_transport_metadata(v, cfg!(target_os = "macos")))
+            .map_err(|_| "Invalid metadata")?,
     )
     .map_err(|_| "Cannot save temporary metadata")?;
     let template = dir.0.join("captions.%(ext)s");
@@ -194,17 +195,20 @@ fn download_track(
     }
     let (o, trace) = crate::timing::run(c.arg("-o").arg(template).arg("--load-info-json").arg(&info))
         .map_err(|_| "Cannot retrieve captions")?;
+    // yt-dlp can emit the actual HTTP failure to stdout with an empty ERROR on stderr.
+    // Only the existing allowlisted classification is logged or shown to the user.
+    let details = crate::diagnostics::output_text(&o.stdout, &o.stderr);
     crate::diagnostics::log_timed(
         crate::diagnostics::Stage::Captions,
         settings,
         o.status.code(),
-        &String::from_utf8_lossy(&o.stderr),
+        &details,
         &trace,
     );
     if !o.status.success() {
         return Err(format!(
             "Caption request: {}",
-            safe_error(&String::from_utf8_lossy(&o.stderr))
+            safe_error(&details)
         ));
     }
     let path = std::fs::read_dir(&dir.0)
@@ -214,6 +218,25 @@ fn download_track(
         .find(|p| p.extension().is_some_and(|e| e == "json3"))
         .ok_or("No usable subtitle file")?;
     assemble(v, normalized, code, automatic, &path)
+}
+
+/// The bundled Mac curl impersonation transport can fail DNS while the standard HTTP
+/// transport succeeds. Select the latter only for captions, retaining signed URLs,
+/// authentication headers and TLS validation. Keep cached media metadata untouched.
+fn caption_transport_metadata(v: &Value, native_dns: bool) -> Value {
+    let mut captions = v.clone();
+    if native_dns {
+        for field in ["subtitles", "automatic_captions"] {
+            if let Some(tracks) = captions.get_mut(field).and_then(Value::as_object_mut) {
+                for formats in tracks.values_mut().filter_map(Value::as_array_mut) {
+                    for format in formats.iter_mut().filter_map(Value::as_object_mut) {
+                        format.remove("impersonate");
+                    }
+                }
+            }
+        }
+    }
+    captions
 }
 
 /// Turns a downloaded json3 caption file and the video's metadata into the reply sent to the UI.
@@ -254,6 +277,24 @@ fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn caption_transport_preserves_authentication_and_cached_media_metadata() {
+        let original = json!({
+            "formats": [{"impersonate": true, "url": "https://example.org/media?token=fake"}],
+            "http_headers": {"User-Agent": "example", "Cookie": "fake-top-level"},
+            "subtitles": {"en": [{"url": "https://example.org/captions?token=fake", "ext": "json3", "impersonate": true, "http_headers": {"Cookie": "fake-caption"}}]},
+            "automatic_captions": {"en-orig": [{"url": "https://example.org/automatic?token=fake", "ext": "json3", "impersonate": true}]}
+        });
+        let standard = caption_transport_metadata(&original, true);
+        assert!(standard["subtitles"]["en"][0].get("impersonate").is_none());
+        assert!(standard["automatic_captions"]["en-orig"][0].get("impersonate").is_none());
+        assert_eq!(standard["subtitles"]["en"][0]["url"], original["subtitles"]["en"][0]["url"]);
+        assert_eq!(standard["subtitles"]["en"][0]["http_headers"], original["subtitles"]["en"][0]["http_headers"]);
+        assert_eq!(standard["http_headers"], original["http_headers"]);
+        assert_eq!(standard["formats"], original["formats"]);
+        assert_eq!(original["subtitles"]["en"][0]["impersonate"], true);
+        assert_eq!(caption_transport_metadata(&original, false), original);
+    }
     #[test]
     fn manual_first_and_no_translation() {
         let v = json!({"subtitles":{"en-custom":[{}]},"automatic_captions":{"en-orig":[{"url":"https://example.org/a?lang=en"}]}});
@@ -306,7 +347,7 @@ mod network_tests {
             "id": "abcdefghijk", "title": "Example", "duration": 10,
             "extractor": "youtube", "extractor_key": "Youtube",
             "webpage_url": "https://www.youtube.com/watch?v=abcdefghijk",
-            "formats": [], "subtitles": {"en": [{"ext": "json3", "url": format!("http://{address}/captions.json3")}]}
+            "formats": [], "subtitles": {"en": [{"ext": "json3", "impersonate": true, "url": format!("http://{address}/captions.json3")}]}
         });
         let cache =
             std::env::temp_dir().join(format!("caption-no-formats-{}", uuid::Uuid::new_v4()));

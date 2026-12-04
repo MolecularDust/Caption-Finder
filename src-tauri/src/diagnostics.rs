@@ -7,6 +7,9 @@ use std::{
 };
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 static LOCK: Mutex<()> = Mutex::new(());
+pub fn output_text(stdout: &[u8], stderr: &[u8]) -> String {
+    format!("{}\n{}", String::from_utf8_lossy(stderr), String::from_utf8_lossy(stdout))
+}
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
@@ -206,6 +209,18 @@ fn write_record(directory: &std::path::Path, entry: &Record) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn classifies_http_failures_emitted_only_to_stdout_without_logging_them() {
+        let details = output_text(
+            b"[download] Got error: HTTP Error 429: Too Many Requests https://host/?token=SECRET",
+            b"ERROR: ",
+        );
+        let entry = record(Stage::Captions, &Settings::default(), Some(1), &details);
+        assert_eq!(entry.http_statuses, [429]);
+        let json = serde_json::to_string(&entry).unwrap();
+        assert!(!json.contains("SECRET"));
+        assert!(!json.contains("https://"));
+    }
     #[test]
     fn classifies_playback_challenges_without_logging_raw_details() {
         let text = "WARNING: n challenge solving failed: a.addOnDisposeCallback is not a function\nERROR: The page needs to be reloaded. Cookie: SECRET https://host/?token=SECRET";
