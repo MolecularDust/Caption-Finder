@@ -71,6 +71,13 @@ fn base(s: &Settings) -> Result<std::process::Command, String> {
 fn metadata_base(s: &Settings) -> Result<std::process::Command, String> {
     yt_dlp(s, false)
 }
+/// Channel details and captions do not require a playable media format. In particular,
+/// signed-in YouTube clients can expose captions while withholding playback formats.
+fn video_metadata_base(s: &Settings) -> Result<std::process::Command, String> {
+    let mut c = metadata_base(s)?;
+    c.arg("--ignore-no-formats-error");
+    Ok(c)
+}
 fn yt_dlp(s: &Settings, legacy_http: bool) -> Result<std::process::Command, String> {
     let mut c = platform::command("yt-dlp")?;
     c.args([

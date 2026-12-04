@@ -50,17 +50,20 @@ export type SearchOutcome = {
 };
 
 // Messages from the backend's safe_error. Rate limiting is retried after a pause;
-// unreadable cookies stop the search; access denials stop it only when repeated.
+// unreadable cookies stop the search; other request failures stop it when repeated.
 const rateLimited = /rate-limited/i;
-const cookieProblem = /cookies are unavailable|cookie database/i;
-const denied = /denied access/i;
-const DENIED_IN_A_ROW = 3;
+const cookieProblem =
+  /cookies are unavailable|cookie database|imported cookies file|app session|no signed-in youtube cookies|could not read the app's youtube session|macOS is blocking/i;
+// These are expected exclusions, rather than a failure to search a video's captions.
+const unusableVideo =
+  /^(?:No (?:uploaded|original automatic|supplied or original automatic) captions in this language\.|Choose a finished video with a finite duration\.|That video is unavailable\.)/i;
+const FAILURES_IN_A_ROW = 3;
 const RATE_LIMIT_ATTEMPTS = 4;
 
 /**
  * Walks a channel newest-first and collects videos whose captions contain the
  * phrase, stopping at the limit. One unusable video never ends the search;
- * rate limiting, unreadable cookies, or repeated access denials do.
+ * rate limiting, unreadable cookies, or repeated request failures do.
  */
 export async function searchChannel(
   deps: SearchDeps,
@@ -100,7 +103,9 @@ export async function searchChannel(
   let settled = 0;
   let scanned = 0,
     found = 0,
-    deniedRun = 0,
+    failureRun = 0,
+    readable = 0,
+    lastFailure: string | undefined,
     error: string | undefined,
     reason: SearchEnd = "cap";
   for (let from = 1; from <= cap; from += batch) {
@@ -119,7 +124,8 @@ export async function searchChannel(
         try {
           const { video, track } = await captions(entries[index].id);
           if (signal.aborted) return;
-          deniedRun = 0;
+          failureRun = 0;
+          readable++;
           const matches = findSubtitleMatches(track.cues, phrase);
           if (matches.length && found < limit) {
             found++;
@@ -137,8 +143,12 @@ export async function searchChannel(
           const message = String(e);
           if (rateLimited.test(message) || cookieProblem.test(message))
             error = message;
-          else if (denied.test(message) && ++deniedRun >= DENIED_IN_A_ROW)
-            error = message;
+          else if (unusableVideo.test(message.replace(/^Error:\s*/, "")))
+            failureRun = 0;
+          else {
+            lastFailure = message;
+            if (++failureRun >= FAILURES_IN_A_ROW) error = message;
+          }
         }
         scanned++;
         finished.add(from - 1 + index);
@@ -159,5 +169,9 @@ export async function searchChannel(
       break;
     }
   }
+  // Even a short preset must not report "no matches" when no captions could be read
+  // because of a request failure. Videos without a suitable track remain skippable.
+  if (!readable && lastFailure)
+    return { scanned, found, reason: "blocked", error: lastFailure };
   return { scanned, found, reason };
 }

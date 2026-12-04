@@ -1,4 +1,4 @@
-use crate::{metadata_base, model::Settings, safe_error};
+use crate::{model::Settings, safe_error, video_metadata_base};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 struct TempDir(PathBuf);
@@ -97,7 +97,7 @@ pub fn retrieve(
     }
     // Full extraction, formats included: the caller caches this metadata so a later preview or
     // download of the video can reuse it. Only the HTTP handler differs from a download.
-    let mut c = metadata_base(&settings)?;
+    let mut c = video_metadata_base(&settings)?;
     if cfg!(debug_assertions) {
         c.arg("--verbose"); // development builds only: makes yt-dlp print its phases for timing
     }
@@ -118,6 +118,18 @@ pub fn retrieve(
     }
     let raw = o.stdout;
     let v: Value = serde_json::from_slice(&raw).map_err(|_| "Invalid caption metadata")?;
+    let value = download_track(&v, &normalized, &language, &source, &settings, cache)?;
+    Ok((value, raw))
+}
+
+fn download_track(
+    v: &Value,
+    normalized: &str,
+    language: &str,
+    source: &str,
+    settings: &Settings,
+    cache: PathBuf,
+) -> Result<Value, String> {
     if v["is_live"].as_bool() == Some(true)
         || !v["duration"]
             .as_f64()
@@ -125,7 +137,7 @@ pub fn retrieve(
     {
         return Err("Choose a finished video with a finite duration.".into());
     }
-    let (_, code, automatic) = choose_language(&v, &language, &source).ok_or(match source.as_str() {
+    let (_, code, automatic) = choose_language(v, language, source).ok_or(match source {
         "manual" => "No uploaded captions in this language. Translations are not used.",
         "automatic" => "No original automatic captions in this language. Translations are not used.",
         _ => "No supplied or original automatic captions in this language. Translations are not used.",
@@ -147,7 +159,7 @@ pub fn retrieve(
     )
     .map_err(|_| "Cannot save temporary metadata")?;
     let template = dir.0.join("captions.%(ext)s");
-    let mut c = metadata_base(&settings)?;
+    let mut c = video_metadata_base(settings)?;
     c.args([
         "--skip-download",
         "--sub-format",
@@ -167,7 +179,7 @@ pub fn retrieve(
         .map_err(|_| "Cannot retrieve captions")?;
     crate::diagnostics::log_timed(
         crate::diagnostics::Stage::Captions,
-        &settings,
+        settings,
         o.status.code(),
         &String::from_utf8_lossy(&o.stderr),
         &trace,
@@ -184,7 +196,7 @@ pub fn retrieve(
         .map(|e| e.path())
         .find(|p| p.extension().is_some_and(|e| e == "json3"))
         .ok_or("No usable subtitle file")?;
-    Ok((assemble(&v, &normalized, code, automatic, &path)?, raw))
+    assemble(v, normalized, code, automatic, &path)
 }
 
 /// Turns a downloaded json3 caption file and the video's metadata into the reply sent to the UI.
@@ -238,6 +250,93 @@ mod tests {
 #[cfg(test)]
 mod network_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Requires pinned media tools and loopback access; no external network or credentials"]
+    fn caption_download_without_playback_formats() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc,
+            },
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    stream
+                        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                        .unwrap();
+                    let mut request = [0; 4096];
+                    stream.read(&mut request).unwrap();
+                    let body = r#"{"events":[{"tStartMs":1000,"dDurationMs":2000,"segs":[{"utf8":"the example"}]}]}"#;
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        });
+        let fixture = json!({
+            "id": "abcdefghijk", "title": "Example", "duration": 10,
+            "extractor": "youtube", "extractor_key": "Youtube",
+            "webpage_url": "https://www.youtube.com/watch?v=abcdefghijk",
+            "formats": [], "subtitles": {"en": [{"ext": "json3", "url": format!("http://{address}/captions.json3")}]}
+        });
+        let cache =
+            std::env::temp_dir().join(format!("caption-no-formats-{}", uuid::Uuid::new_v4()));
+        let result = download_track(
+            &fixture,
+            "https://www.youtube.com/watch?v=abcdefghijk",
+            "en",
+            "any",
+            &Settings::default(),
+            cache.clone(),
+        );
+        stopped.store(true, Ordering::Relaxed);
+        let requested = server.join().unwrap();
+        assert_eq!(
+            std::fs::read_dir(&cache).unwrap().count(),
+            0,
+            "temporary metadata and captions are cleaned up"
+        );
+        std::fs::remove_dir(cache).unwrap();
+        let result = result.unwrap();
+        assert!(requested);
+        assert_eq!(result["track"]["cues"][0]["text"], "the example");
+        assert_eq!(result["track"]["cues"][0]["start"], 1.0);
+        assert_eq!(result["track"]["cues"][0]["end"], 3.0);
+    }
+
+    #[test]
+    #[ignore = "Requires network access and pinned media tools"]
+    fn reported_video_has_english_captions() {
+        let cache = std::env::temp_dir().join(format!("caption-reported-{}", uuid::Uuid::new_v4()));
+        let (result, _) = retrieve(
+            "https://www.youtube.com/watch?v=4CE-_g7pkfA".into(),
+            "en".into(),
+            "any".into(),
+            Settings::default(),
+            cache.clone(),
+        )
+        .unwrap();
+        let cues = result["track"]["cues"].as_array().unwrap();
+        assert!(cues.iter().any(|cue| cue["text"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("the"))));
+        println!("Reported video: {} English cues, including the", cues.len());
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
+        std::fs::remove_dir(cache).unwrap();
+    }
 
     #[test]
     #[ignore = "Requires network access and pinned media tools"]

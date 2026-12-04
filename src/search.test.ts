@@ -103,6 +103,74 @@ describe("searchChannel", () => {
     const d = deps(ids, { a: denied, b: denied, c: denied });
     expect((await run(d, "we will visit").outcome).reason).toBe("blocked");
   });
+
+  it("reports repeated caption request failures instead of claiming no matches", async () => {
+    const failure = new Error(
+      "Caption request: Media operation failed. Check connectivity, video availability, and media tool versions.",
+    );
+    const out = await run(
+      deps(ids, Object.fromEntries(ids.map((id) => [id, failure]))),
+      "the",
+    ).outcome;
+    expect(out).toMatchObject({
+      found: 0,
+      reason: "blocked",
+      error: String(failure),
+    });
+    expect(out.scanned).toBeLessThan(ids.length);
+  });
+
+  it("reports a failed request even when a short preset ends before the failure threshold", async () => {
+    const failure = new Error(
+      "Caption request: The exact requested format is unavailable.",
+    );
+    expect(await run(deps(["a"], { a: failure }), "the").outcome).toMatchObject(
+      {
+        found: 0,
+        reason: "blocked",
+        error: String(failure),
+      },
+    );
+  });
+
+  it("still finds the after an isolated request failure", async () => {
+    const d = deps(["a", "b"], {
+      a: new Error("Caption request: Media operation failed."),
+      b: "The most common word",
+    });
+    const { outcome, results } = run(d, "the");
+    expect(await outcome).toMatchObject({ found: 1, reason: "exhausted" });
+    expect(results[0].matches).toHaveLength(1);
+  });
+
+  it("skips videos with no suitable captions without treating them as request failures", async () => {
+    const d = deps(
+      ids,
+      Object.fromEntries(
+        ids.map((id) => [
+          id,
+          new Error(
+            "No supplied or original automatic captions in this language. Translations are not used.",
+          ),
+        ]),
+      ),
+    );
+    expect(await run(d, "the").outcome).toMatchObject({
+      scanned: ids.length,
+      found: 0,
+      reason: "exhausted",
+    });
+  });
+
+  it("stops when the selected app session is not signed in", async () => {
+    const failure = new Error(
+      "Connect YouTube in Account & Settings first, then select your channel. No signed-in YouTube cookies were found.",
+    );
+    expect(await run(deps(ids, { a: failure }), "the").outcome).toMatchObject({
+      reason: "blocked",
+      error: String(failure),
+    });
+  });
 });
 
 describe("result ordering", () => {

@@ -1,4 +1,4 @@
-use crate::{metadata_base, model::Settings, platform, safe_error};
+use crate::{metadata_base, model::Settings, platform, safe_error, video_metadata_base};
 use serde_json::{json, Value};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -46,7 +46,7 @@ pub fn of_video(settings: Settings, url: &str) -> Result<Value, String> {
     let video = crate::model::normalize(url)?;
     // No VIDEO_DETAILS_ONLY here: with those options yt-dlp leaves channel_id empty on macOS,
     // and this lookup needs it.
-    let mut c = metadata_base(&settings)?;
+    let mut c = video_metadata_base(&settings)?;
     c.args([
         "--no-playlist",
         "--skip-download",
@@ -75,7 +75,7 @@ pub fn of_video(settings: Settings, url: &str) -> Result<Value, String> {
 /// A video's title, channel and length, for listing it when someone adds it to a search.
 pub fn video_info(settings: Settings, url: &str) -> Result<Value, String> {
     let video = crate::model::normalize(url)?;
-    let mut c = metadata_base(&settings)?;
+    let mut c = video_metadata_base(&settings)?;
     c.args(VIDEO_DETAILS_ONLY);
     c.args([
         "--no-playlist",
@@ -327,6 +327,53 @@ pub fn list(settings: Settings, channel: &str, from: u32, count: u32) -> Result<
 #[cfg(test)]
 mod network_tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires network access and pinned media tools"]
+    fn reported_video_resolves_its_channel() {
+        let channel = of_video(
+            Settings::default(),
+            "https://www.youtube.com/watch?v=4CE-_g7pkfA&pp=example",
+        )
+        .unwrap();
+        assert_eq!(channel["id"], "UC60ORrtBjSYi9vsBBFg63WA");
+        assert_eq!(channel["title"], "Alex Grankin");
+    }
+    #[test]
+    #[ignore = "Requires pinned media tools; no network or credentials"]
+    fn channel_details_without_playback_formats() {
+        let path =
+            std::env::temp_dir().join(format!("caption-channel-{}.json", uuid::Uuid::new_v4()));
+        let fixture = json!({
+            "id": "abcdefghijk", "title": "Example", "duration": 10,
+            "extractor": "youtube", "extractor_key": "Youtube",
+            "channel_id": "UC1234567890123456789012", "channel": "Example channel",
+            "uploader_id": "@example", "formats": [],
+            "webpage_url": "https://www.youtube.com/watch?v=abcdefghijk"
+        });
+        std::fs::write(&path, serde_json::to_vec(&fixture).unwrap()).unwrap();
+        let run = |mut command: std::process::Command| {
+            platform::output(
+                command
+                    .args([
+                        "--skip-download",
+                        "--print",
+                        "%(channel_id)s\t%(channel)s\t%(uploader_id)s\t%(channel_follower_count)s",
+                        "--load-info-json",
+                    ])
+                    .arg(&path),
+            )
+            .unwrap()
+        };
+        // Control: reproduce the original failure using the real pinned downloader.
+        let before = run(metadata_base(&Settings::default()).unwrap());
+        let after = run(video_metadata_base(&Settings::default()).unwrap());
+        std::fs::remove_file(path).unwrap();
+        assert!(!before.status.success());
+        assert!(after.status.success());
+        let channel = parse_video_channel(&String::from_utf8_lossy(&after.stdout)).unwrap();
+        assert_eq!(channel["title"], "Example channel");
+    }
+
     #[test]
     #[ignore = "Requires network access and yt-dlp"]
     fn lists_a_public_channel_page_by_page() {
