@@ -2,7 +2,7 @@
 
 The **Desktop packages** workflow builds native Windows x64 and ARM64, Linux x64 and ARM64, and macOS Apple Silicon and Intel packages. Pull requests affecting packaging run the matrix and retain downloadable Actions artifacts for 14 days. After the workflow is merged, maintainers can also use **Actions → Desktop packages → Run workflow** on a branch.
 
-Each target includes a versioned package, SHA-256 checksums, and a JSON record of the source commit and bundled tools. Windows setup offers regular installation and portable mode. Linux archives contain the app and pinned media tools; GTK 3 and WebKitGTK 4.1 must be installed. macOS packages include the signed app ZIP and guided installer, with the pinned yellow package icon. Intel Mac FFmpeg is built from pinned source; the corresponding source archives are included.
+Each target includes a versioned package, SHA-256 checksums, and a JSON record of the source commit and bundled tools. Windows setup offers regular installation and portable mode. Linux archives contain the app and pinned media tools; GTK 3 and WebKitGTK 4.1 must be installed. macOS downloads provide only the guided installer, with the pinned yellow package icon. Installer filenames use `MacOS-Intel` and `MacOS-Apple-Silicon`; standalone app ZIPs are not staged. Intel Mac FFmpeg is built from pinned source; the corresponding source archives are included.
 
 ## Tags and release files
 

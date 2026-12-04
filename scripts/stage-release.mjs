@@ -4,6 +4,7 @@ import {
   copyFileSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,8 @@ import { artifactName, releasePlatform } from "./release-platform.mjs";
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const label = releasePlatform(process.platform, process.arch);
 const out = "dist-release";
+// Staging owns this generated directory; keep previous app ZIPs and versions out.
+rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 let input;
 if (process.platform === "win32")
@@ -33,18 +36,6 @@ copyFileSync(
   join(out, artifactName(process.platform, process.arch, version)),
 );
 if (process.platform === "darwin") {
-  execFileSync(
-    "ditto",
-    [
-      "-c",
-      "-k",
-      "--sequesterRsrc",
-      "--keepParent",
-      "src-tauri/target/release/bundle/macos/Caption Finder.app",
-      join(out, `Caption-Finder-App_${version}_${label}.zip`),
-    ],
-    { stdio: "inherit" },
-  );
   const sources = ".tools/ffmpeg-macos-intel/sources";
   if (process.arch === "x64" && existsSync(sources))
     for (const file of readdirSync(sources).filter((f) =>
