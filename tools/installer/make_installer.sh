@@ -19,6 +19,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 APP="${1:-src-tauri/target/release/bundle/macos/Caption Finder.app}"
+BOX=tools/installer/assets/classic-package.png
+[ -f "$BOX" ] || { echo "Missing pinned classic yellow package icon: $BOX" >&2; exit 1; }
 [ -d "$APP" ] || { echo "No app at $APP. Build it first (npm run package:app)." >&2; exit 1; }
 codesign --verify --deep --strict "$APP" || { echo "The app's signature is not valid." >&2; exit 1; }
 VERSION="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
@@ -70,8 +72,7 @@ productbuild --distribution "$WORK/distribution.xml" --resources "$WORK/resource
 swiftc -O "$HERE/render_dmg_background.swift" -o "$WORK/render_bg" 2>/dev/null
 swiftc -O "$HERE/render_dmg_icons.swift" -o "$WORK/render_icons" 2>/dev/null
 ICON_SIZE=112
-# The installer gets the classic brown box with the yellow cube, which people know from other installers.
-BOX=/System/Library/CoreServices/Installer.app/Contents/Resources/package.icns
+# Pin the classic yellow package icon. Recent macOS versions ship a blue system icon.
 JSON="$HERE/pkg/text/en.json"
 text() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
 TILE="$(text "$JSON" d_tile)"
@@ -102,7 +103,7 @@ on run argv
 end run
 OSA
 "$WORK/render_icons" "$MOUNT/$SHORTCUT" "$ICON_SIZE" "$TILE"
-if [ -f "$BOX" ]; then "$WORK/render_icons" "$MOUNT/$PKG" --from "$BOX"; fi
+"$WORK/render_icons" "$MOUNT/$PKG" --from "$BOX"
 
 # The window is 660 points wide and H tall inside, like the picture (the title bar adds 28); icon positions are their
 # centres, from the top left.
