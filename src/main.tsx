@@ -37,6 +37,7 @@ import {
   type ChannelEntry,
   type SearchEnd,
   type SearchResult,
+  type SearchBreakdown,
 } from "./search";
 import {
   isVideoLink,
@@ -75,6 +76,7 @@ type SearchStatus = {
   found: number;
   reason?: SearchEnd;
   message?: string;
+  breakdown?: SearchBreakdown;
 };
 function searchStatusText(s: SearchStatus, mode: SearchMode = "channels"): string {
   const scanned = { scanned: s.scanned };
@@ -1255,8 +1257,8 @@ function App() {
             !removedSources.current.has(r.source ?? "") &&
             setResults((old) => [...old, r].sort((a, b) => a.order - b.order)),
           onSettled: (upTo) => setSettled(upTo),
-          onProgress: (scanned, found) =>
-            setSearchStatus((old) => ({ ...old, scanned, found })),
+          onProgress: (scanned, found, breakdown) =>
+            setSearchStatus((old) => ({ ...old, scanned, found, breakdown })),
         },
       );
       if (searchAbort.current === control)
@@ -1266,6 +1268,7 @@ function App() {
           found: outcome.found,
           reason: outcome.reason,
           message: outcome.error,
+          breakdown: outcome.breakdown,
         });
     } catch (e) {
       if (searchAbort.current === control)
@@ -1905,7 +1908,7 @@ function App() {
                       {t("Open privacy settings")}
                     </button>
                   )}{" "}
-                  {/denied access|cookies/i.test(searchStatus.message ?? "") && (
+                  {/denied access|cookies|Choose a caption language/i.test(searchStatus.message ?? "") && (
                     <button
                       type="button"
                       className="inline-action"
@@ -1915,6 +1918,18 @@ function App() {
                     </button>
                   )}
                 </p>
+                {searchStatus.breakdown && (
+                  <p className="status">
+                    {t("Caption tracks searched: {searched} · Skipped: {skipped} · Failed: {failed} · Languages: {languages}", {
+                      searched: searchStatus.breakdown.searched,
+                      skipped: searchStatus.breakdown.skipped,
+                      failed: searchStatus.breakdown.failed,
+                      languages: Object.entries(searchStatus.breakdown.languages)
+                        .map(([code, count]) => `${languageName(code) || code}: ${count}`)
+                        .join(", ") || "—",
+                    })}
+                  </p>
+                )}
               </div>
             </div>
             <div className="results-scroll">

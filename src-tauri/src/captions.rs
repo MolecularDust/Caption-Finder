@@ -8,16 +8,30 @@ impl Drop for TempDir {
     }
 }
 /// The language a video is spoken in, so a search phrase in that language can be matched:
-/// YouTube's own language tag first, else the language of an original automatic caption.
+/// Prefer the original audio's language over a selected dub. Multiple `-orig` caption
+/// tracks can describe separate dubs, so their alphabetical order is not language evidence.
 fn spoken_language(v: &Value) -> String {
+    if let Some(language) = v["formats"].as_array().and_then(|formats| {
+        formats.iter().find_map(|format| {
+            (format["language_preference"].as_i64() == Some(10))
+                .then(|| format["language"].as_str().filter(|l| !l.is_empty()))
+                .flatten()
+        })
+    }) {
+        return language.to_string();
+    }
     if let Some(l) = v["language"].as_str().filter(|l| !l.is_empty()) {
         return l.to_string();
     }
-    v["automatic_captions"]
+    let languages: Vec<_> = v["automatic_captions"]
         .as_object()
-        .and_then(|m| m.keys().find_map(|k| k.strip_suffix("-orig")))
-        .unwrap_or("en")
-        .to_string()
+        .map(|m| m.keys().filter_map(|k| k.strip_suffix("-orig")).collect())
+        .unwrap_or_default();
+    match languages.as_slice() {
+        [language] => language.to_string(),
+        [] => "en".into(),
+        _ => String::new(),
+    }
 }
 /// `language` is "auto" or a comma-separated list of codes in order of preference.
 fn valid_languages(list: &str) -> bool {
@@ -130,6 +144,9 @@ fn download_track(
     settings: &Settings,
     cache: PathBuf,
 ) -> Result<Value, String> {
+    if language == "auto" && spoken_language(v).is_empty() {
+        return Err("Choose a caption language in Account & Settings; the original language could not be determined.".into());
+    }
     if v["is_live"].as_bool() == Some(true)
         || !v["duration"]
             .as_f64()
@@ -384,6 +401,24 @@ mod language_tests {
             "ar"
         );
         assert_eq!(spoken_language(&json!({})), "en");
+    }
+    #[test]
+    fn missing_language_never_picks_a_dub_alphabetically() {
+        let v = json!({"language": null, "automatic_captions": {
+            "ar-orig": [{"url": "https://example.org/ar"}],
+            "en-orig": [{"url": "https://example.org/en"}]
+        }});
+        assert!(spoken_language(&v).is_empty());
+        assert_eq!(choose_language(&v, "auto", "any"), None);
+        assert_eq!(choose_language(&v, "en", "any"), Some(("en".into(), "en-orig".into(), true)));
+    }
+    #[test]
+    fn original_audio_language_wins_over_the_selected_dub() {
+        let v = json!({"language": "ar", "formats": [
+            {"language": "ar", "language_preference": -1},
+            {"language": "en-US", "language_preference": 10}
+        ]});
+        assert_eq!(spoken_language(&v), "en-US");
     }
     #[test]
     fn caption_source_limits_which_track_is_used() {

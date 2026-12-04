@@ -29,6 +29,12 @@ export type SearchDeps = {
   list(from: number, count: number): Promise<ChannelEntry[]>;
   captions(id: string): Promise<{ video: Video; track: CaptionTrack }>;
 };
+export type SearchBreakdown = {
+  searched: number;
+  skipped: number;
+  failed: number;
+  languages: Record<string, number>;
+};
 export type SearchOptions = {
   limit: number;
   batch: number;
@@ -36,7 +42,7 @@ export type SearchOptions = {
   concurrency: number;
   signal: AbortSignal;
   onResult(result: SearchResult): void;
-  onProgress(scanned: number, found: number): void;
+  onProgress(scanned: number, found: number, breakdown: SearchBreakdown): void;
   /** how many leading videos, in channel order, are fully processed: no earlier result can still appear */
   onSettled?(upTo: number): void;
   /** base pause after YouTube rate-limits a request; grows with each retry */
@@ -47,6 +53,7 @@ export type SearchOutcome = {
   found: number;
   reason: SearchEnd;
   error?: string;
+  breakdown: SearchBreakdown;
 };
 
 // Messages from the backend's safe_error. Rate limiting is retried after a pause;
@@ -54,6 +61,7 @@ export type SearchOutcome = {
 const rateLimited = /rate-limited/i;
 const cookieProblem =
   /cookies are unavailable|cookie database|imported cookies file|app session|no signed-in youtube cookies|could not read the app's youtube session|macOS is blocking/i;
+const languageProblem = /original language could not be determined/i;
 // These are expected exclusions, rather than a failure to search a video's captions.
 const unusableVideo =
   /^(?:No (?:uploaded|original automatic|supplied or original automatic) captions in this language\.|Choose a finished video with a finite duration\.|That video is unavailable\.)/i;
@@ -101,6 +109,23 @@ export async function searchChannel(
   };
   const finished = new Set<number>();
   let settled = 0;
+  const breakdown: SearchBreakdown = {
+    searched: 0,
+    skipped: 0,
+    failed: 0,
+    languages: {},
+  };
+  const snapshot = () => ({
+    ...breakdown,
+    languages: { ...breakdown.languages },
+  });
+  const outcome = (reason: SearchEnd, error?: string): SearchOutcome => ({
+    scanned,
+    found,
+    reason,
+    ...(error ? { error } : {}),
+    breakdown: snapshot(),
+  });
   let scanned = 0,
     found = 0,
     failureRun = 0,
@@ -109,9 +134,9 @@ export async function searchChannel(
     error: string | undefined,
     reason: SearchEnd = "cap";
   for (let from = 1; from <= cap; from += batch) {
-    if (signal.aborted) return { scanned, found, reason: "cancelled" };
+    if (signal.aborted) return outcome("cancelled");
     const entries = await deps.list(from, Math.min(batch, cap - from + 1));
-    if (signal.aborted) return { scanned, found, reason: "cancelled" };
+    if (signal.aborted) return outcome("cancelled");
     if (!entries.length) {
       reason = "exhausted";
       break;
@@ -125,26 +150,39 @@ export async function searchChannel(
           const { video, track } = await captions(entries[index].id);
           if (signal.aborted) return;
           failureRun = 0;
-          readable++;
-          const matches = findSubtitleMatches(track.cues, phrase);
-          if (matches.length && found < limit) {
-            found++;
-            options.onResult({
-              order: from - 1 + index,
-              video,
-              source: entries[index].source,
-              track,
-              matches,
-              line: matchLine(track.cues, matches[0]),
-            });
+          if (!track.cues.length) {
+            breakdown.skipped++;
+          } else {
+            readable++;
+            breakdown.searched++;
+            breakdown.languages[track.language] =
+              (breakdown.languages[track.language] ?? 0) + 1;
+            const matches = findSubtitleMatches(track.cues, phrase);
+            if (matches.length && found < limit) {
+              found++;
+              options.onResult({
+                order: from - 1 + index,
+                video,
+                source: entries[index].source,
+                track,
+                matches,
+                line: matchLine(track.cues, matches[0]),
+              });
+            }
           }
         } catch (e) {
           if (signal.aborted) return;
           const message = String(e);
-          if (rateLimited.test(message) || cookieProblem.test(message))
+          const skipped = unusableVideo.test(message.replace(/^Error:\s*/, ""));
+          if (skipped) breakdown.skipped++;
+          else breakdown.failed++;
+          if (
+            rateLimited.test(message) ||
+            cookieProblem.test(message) ||
+            languageProblem.test(message)
+          )
             error = message;
-          else if (unusableVideo.test(message.replace(/^Error:\s*/, "")))
-            failureRun = 0;
+          else if (skipped) failureRun = 0;
           else {
             lastFailure = message;
             if (++failureRun >= FAILURES_IN_A_ROW) error = message;
@@ -154,12 +192,12 @@ export async function searchChannel(
         finished.add(from - 1 + index);
         while (finished.has(settled)) settled++;
         options.onSettled?.(settled);
-        options.onProgress(scanned, found);
+        options.onProgress(scanned, found, snapshot());
       }
     };
     await Promise.all(Array.from({ length: concurrency }, worker));
-    if (error) return { scanned, found, reason: "blocked", error };
-    if (signal.aborted) return { scanned, found, reason: "cancelled" };
+    if (error) return outcome("blocked", error);
+    if (signal.aborted) return outcome("cancelled");
     if (found >= limit) {
       reason = "limit";
       break;
@@ -171,7 +209,6 @@ export async function searchChannel(
   }
   // Even a short preset must not report "no matches" when no captions could be read
   // because of a request failure. Videos without a suitable track remain skippable.
-  if (!readable && lastFailure)
-    return { scanned, found, reason: "blocked", error: lastFailure };
-  return { scanned, found, reason };
+  if (!readable && lastFailure) return outcome("blocked", lastFailure);
+  return outcome(reason);
 }

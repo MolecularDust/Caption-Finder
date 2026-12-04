@@ -171,6 +171,48 @@ describe("searchChannel", () => {
       error: String(failure),
     });
   });
+
+  it("separates searched captions, exclusions and request failures", async () => {
+    const d = deps(["a", "b", "c", "d"], {
+      a: "the example",
+      b: new Error("No supplied or original automatic captions in this language. Translations are not used."),
+      c: new Error("Caption request: Media operation failed."),
+      d: "unrelated words",
+    });
+    const out = await run(d, "the").outcome;
+    expect(out).toMatchObject({ scanned: 4, found: 1, breakdown: {
+      searched: 2, skipped: 1, failed: 1, languages: { en: 2 },
+    } });
+  });
+
+  it("counts successfully searched non-English tracks even when they have no English match", async () => {
+    const d: SearchDeps = {
+      list: async () => [{ id: "a" }, { id: "b" }],
+      captions: async (id) => ({ video: video(id), track: {
+        ...track(id === "a" ? "the example" : "مرحبا بالعالم"), language: id === "a" ? "en" : "ar",
+      } }),
+    };
+    expect(await run(d, "the").outcome).toMatchObject({ scanned: 2, found: 1,
+      breakdown: { searched: 2, skipped: 0, failed: 0, languages: { en: 1, ar: 1 } },
+    });
+  });
+
+  it("does not claim to search an empty caption track", async () => {
+    const d: SearchDeps = {
+      list: async () => [{ id: "a" }],
+      captions: async () => ({ video: video("a"), track: { ...track(""), cues: [] } }),
+    };
+    expect(await run(d, "the").outcome).toMatchObject({ scanned: 1, found: 0,
+      breakdown: { searched: 0, skipped: 1, failed: 0, languages: {} },
+    });
+  });
+
+  it("asks for a caption language when Auto cannot identify the original", async () => {
+    const message = "Choose a caption language in Account & Settings; the original language could not be determined.";
+    expect(await run(deps(["a"], { a: new Error(message) }), "the").outcome).toMatchObject({
+      reason: "blocked", breakdown: { searched: 0, skipped: 0, failed: 1 },
+    });
+  });
 });
 
 describe("result ordering", () => {
