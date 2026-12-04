@@ -47,11 +47,12 @@ export function stagePayload(stage) {
   // Ship the Microsoft redistributable app-local CRT, so no runtime installer or admin rights are
   // needed. Its folder is named after the Visual Studio toolset (VC143, VC145, ...), so accept any
   // version and take the newest; the debug and onecore variants are not for redistribution here.
+  const archFilter = process.arch === "arm64" ? "arm64" : "x64";
   const ps = `$ErrorActionPreference='Stop'
 $vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs=& $vswhere -latest -products * -property installationPath
-$crt=Get-ChildItem (Join-Path $vs 'VC/Redist/MSVC') -Filter Microsoft.VC1*.CRT -Directory -Recurse | Where-Object { $_.FullName -match '[\\\\/]x64[\\\\/]' -and $_.FullName -notmatch 'onecore' } | Sort-Object FullName -Descending | Select-Object -First 1
-if(!$crt){throw 'Cannot locate redistributable x64 CRT'}
+$crt=Get-ChildItem (Join-Path $vs 'VC/Redist/MSVC') -Filter 'Microsoft.VC*.CRT' -Directory -Recurse | Where-Object { $_.FullName -match '[\\\\/]${archFilter}[\\\\/]' -and $_.FullName -notmatch 'onecore' } | Sort-Object FullName -Descending | Select-Object -First 1
+if(!$crt){throw 'Cannot locate redistributable ${archFilter} CRT'}
 Copy-Item (Join-Path $crt.FullName '*.dll') -Destination $env:CF_STAGE`;
   run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], {
     env: { ...process.env, CF_STAGE: stage },

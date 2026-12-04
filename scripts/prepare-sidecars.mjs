@@ -1,4 +1,7 @@
-if (process.platform === 'win32') { await import('./prepare-sidecars-windows.mjs'); process.exit(0); }
+if (process.platform === "win32") {
+  await import("./prepare-sidecars-windows.mjs");
+  process.exit(0);
+}
 import {
   cpSync,
   existsSync,
@@ -15,10 +18,10 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-if (process.platform !== "darwin" || process.arch !== "arm64")
-  throw Error(
-    "This preparation script currently supports macOS Apple Silicon only.",
-  );
+if (process.platform !== "darwin" || !["arm64", "x64"].includes(process.arch))
+  throw Error("Sidecar preparation requires macOS Apple Silicon or Intel.");
+const target =
+  process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
 mkdirSync("src-tauri/binaries", { recursive: true });
 const manifest = [];
 // yt-dlp ships as an unpacked folder bundled as a resource. Every Mach-O in it must carry a valid ad-hoc signature.
@@ -31,9 +34,14 @@ function machO(path) {
   closeSync(fd);
   return (
     n === 4 &&
-    ["feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca"].includes(
-      magic.toString("hex"),
-    )
+    [
+      "feedface",
+      "feedfacf",
+      "cefaedfe",
+      "cffaedfe",
+      "cafebabe",
+      "bebafeca",
+    ].includes(magic.toString("hex"))
   );
 }
 function* files(dir) {
@@ -69,14 +77,14 @@ for (const file of files(ytDlpTarget)) {
   if (version.status !== 0) throw Error("Cannot execute yt-dlp");
   manifest.push({
     name: "yt-dlp",
-    target: "aarch64-apple-darwin",
+    target,
     sha256: createHash("sha256").update(readFileSync(exe)).digest("hex"),
     version: version.stdout.split("\n")[0],
   });
 }
 for (const name of ["ffmpeg", "ffprobe", "deno"]) {
   const src = `.tools/bin/${name}`,
-    dst = `src-tauri/binaries/${name}-aarch64-apple-darwin`;
+    dst = `src-tauri/binaries/${name}-${target}`;
   const deps = spawnSync("otool", ["-L", src], { encoding: "utf8" });
   if (deps.status !== 0) throw Error(`Cannot inspect ${name}`);
   if (/\/opt\/homebrew|\/usr\/local/.test(deps.stdout))
@@ -95,7 +103,7 @@ for (const name of ["ffmpeg", "ffprobe", "deno"]) {
   if (version.status !== 0) throw Error(`Cannot execute ${name}`);
   manifest.push({
     name,
-    target: "aarch64-apple-darwin",
+    target,
     sha256: createHash("sha256").update(readFileSync(dst)).digest("hex"),
     version: version.stdout.split("\n")[0],
   });
@@ -104,4 +112,6 @@ writeFileSync(
   "docs/tool-manifest.json",
   JSON.stringify(manifest, null, 2) + "\n",
 );
-console.log("Prepared ad-hoc signed macOS tools (yt-dlp unpacked folder, FFmpeg, FFprobe, Deno).");
+console.log(
+  "Prepared ad-hoc signed macOS tools (yt-dlp unpacked folder, FFmpeg, FFprobe, Deno).",
+);

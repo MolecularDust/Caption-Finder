@@ -1,0 +1,103 @@
+name: Desktop packages
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/packages.yml'
+      - 'scripts/**'
+      - 'tools/installer/**'
+      - 'docs/tool-downloads*'
+      - 'src-tauri/**'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Build ${{ matrix.platform }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            platform: windows-x64
+            node-arch: x64
+          - os: windows-11-arm
+            platform: windows-arm64
+            node-arch: arm64
+          - os: ubuntu-24.04
+            platform: linux-x64
+            node-arch: x64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            node-arch: arm64
+          - os: macos-15-intel
+            platform: macos-x64
+            node-arch: x64
+          - os: macos-15
+            platform: macos-arm64
+            node-arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: ${{ matrix.node-arch }}
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: desktop-rust-${{ matrix.platform }}-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
+      - run: rustup show active-toolchain
+      - run: npm ci
+      - run: npm run test:packaging
+      - run: npm run lint
+      - run: npm test
+      - if: matrix.platform == 'macos-x64'
+        run: brew install nasm pkgconf cmake meson ninja
+      - name: Linux prerequisites and package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev xvfb xauth dbus-x11
+          npm run package:linux
+      - name: Windows setup (normal installation and portable mode)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm run package:windows-installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem dist-installer/*.exe | Select-Object -First 1
+          $destination = Join-Path $env:RUNNER_TEMP 'CaptionFinder-portable-smoke'
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/PORTABLE=1', "/D=$destination" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Portable setup smoke test failed' }
+          if (!(Test-Path "$destination/portable.marker")) { throw 'Setup did not select portable mode' }
+          if (!(Test-Path "$destination/Caption Finder.exe")) { throw 'Portable application is missing' }
+      - name: macOS signed app and guided installer
+        if: runner.os == 'macOS'
+        run: |
+          node scripts/install-tools.mjs
+          npm run package:app
+          npm run package:installer
+      - run: node scripts/stage-release.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caption-finder-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 14
+          path: dist-release/*
