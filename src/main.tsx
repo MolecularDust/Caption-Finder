@@ -26,6 +26,7 @@ import {
 import {
   findSubtitleMatches,
   matchContext,
+  matchLine,
   type Cue,
   defaultHeight,
   type Match,
@@ -512,8 +513,14 @@ function App() {
     await invoke("save_settings", { settings: next });
     setSettings(next);
   };
-  const selectMatch = (m: Match, v = video) => {
+  const selectMatch = (m: Match, v = video, updateFileName = true) => {
     if (!v) return;
+    const line = matchLine(captionCues.current, m) || m.text;
+    setSelectedLine(line);
+    if (updateFileName) {
+      setFileName(safeFileName(line).slice(0, 90));
+      setFileNameEdited(true);
+    }
     setMatchChosen(true);
     setPickerOpen(false);
     setResetVersion((n) => n + 1);
@@ -577,7 +584,8 @@ function App() {
         setMatches(found);
         setMatchChosen(false);
         setPickerOpen(false);
-        if (found.length === 1) selectMatch(found[0], v);
+        // A single Look Up match keeps the text already entered in File Name.
+        if (found.length === 1) selectMatch(found[0], v, false);
         else if (found.length) {
           setMatchStatus(
             t("{count, plural, one {# match} other {# matches}} — choose the occurrence you want.", { count: found.length }),
@@ -648,7 +656,6 @@ function App() {
     setLocalStatus("");
     setSelectedId(r.video.id);
     setCandidate(r.video.id);
-    setSelectedLine(r.line);
     setPlayerError("");
     // Reselecting the video already in the player keeps it ready: nothing is reloaded.
     if (frameVideo.current !== r.video.id || local) setReady(false);
@@ -663,8 +670,6 @@ function App() {
     setVideo(r.video);
     setMatches(r.matches);
     setResolution(defaultHeight(r.video.formats.map((f) => f.height ?? 0)));
-    setFileName(safeFileName(r.line).slice(0, 90));
-    setFileNameEdited(true);
     selectMatch(first, r.video);
   };
   // The caption kind a search was started with, so its results and the video later opened
