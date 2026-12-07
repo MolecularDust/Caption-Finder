@@ -80,14 +80,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          npm run package:windows-installer
+          node scripts/install-tools.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $setup = Get-ChildItem dist-installer/*.exe | Select-Object -First 1
+          npm run prepare:sidecars
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run package:electron
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem dist-electron/Caption-Finder-Electron-Setup_*.exe | Select-Object -First 1
           $destination = Join-Path $env:RUNNER_TEMP 'CaptionFinder-portable-smoke'
           $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/PORTABLE=1', "/D=$destination" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw 'Portable setup smoke test failed' }
           if (!(Test-Path "$destination/portable.marker")) { throw 'Setup did not select portable mode' }
-          if (!(Test-Path "$destination/Caption Finder.exe")) { throw 'Portable application is missing' }
+          if (!(Test-Path "$destination/Caption Finder Electron.exe")) { throw 'Portable application is missing' }
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Regular setup smoke test failed' }
+          $program = Join-Path $env:LOCALAPPDATA 'Programs/Caption Finder Electron'
+          if (!(Test-Path "$program/Caption Finder Electron.exe") -or !(Test-Path "$program/uninstall.exe") -or (Test-Path "$program/portable.marker")) { throw 'Regular installation payload is incorrect' }
+          node scripts/smoke-electron.mjs "$destination/Caption Finder Electron.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: macOS signed app and guided installer
         if: runner.os == 'macOS'
         run: |

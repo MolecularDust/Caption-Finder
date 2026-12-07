@@ -5,7 +5,7 @@ case "$(uname -m)" in
   x86_64)
     arch=x86_64
     downloader=yt-dlp_linux
-    downloader_sha=249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d
+    downloader_sha=babeaad74de6d6457ea026b3934fff8de57e0d65a353d93895957af07c427046
     deno_sha=e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609
     ffmpeg_arch=linux64
     ffmpeg_sha=80dd8d02de9b21326423488b3462cb670025a3d55cf20cdec9d8766c88780da8
@@ -13,7 +13,7 @@ case "$(uname -m)" in
   aarch64)
     arch=aarch64
     downloader=yt-dlp_linux_aarch64
-    downloader_sha=fb847a2e4a9ddc8cf5fcfb4bb7f42ba8969ecf72068def0278074f9d300bd13c
+    downloader_sha=08f4e51c5b8ed97db1a9ee4b0a30d4865472223f8ebb8684dc343f726e2cac31
     deno_sha=d49596c20b9788cf8f5d8ddf644103d4bde56ed239753f0bdb92ba9361d51905
     ffmpeg_arch=linuxarm64
     ffmpeg_sha=0ec96c1a3e8d09f12d3728ae49b1a7b074b10394bb2376a515b44af51f74991e
@@ -22,10 +22,16 @@ case "$(uname -m)" in
 esac
 
 version=$(node -p "require('./package.json').version")
-mkdir -p .tools dist-linux
+mkdir -p .tools
+if [[ ${1:-} != --electron-media ]]; then mkdir -p dist-linux; fi
 stage=$(mktemp -d .tools/linux-package-XXXXXX)
-payload="$stage/Caption Finder"
-mkdir -p "$payload/bin" "$payload/Resources/resources"
+if [[ ${1:-} == --electron-media ]]; then
+  payload="$stage/media"
+else
+  payload="$stage/Caption Finder"
+fi
+mkdir -p "$payload/bin"
+if [[ ${1:-} != --electron-media ]]; then mkdir -p "$payload/Resources/resources"; fi
 
 download() {
   local url=$1 checksum=$2 destination=$3
@@ -33,7 +39,7 @@ download() {
   printf '%s  %s\n' "$checksum" "$destination" | sha256sum --check
 }
 
-download "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/$downloader" \
+download "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/$downloader" \
   "$downloader_sha" "$payload/bin/yt-dlp"
 deno_archive="deno-$arch-unknown-linux-gnu.zip"
 download "https://github.com/denoland/deno/releases/download/v2.9.8/$deno_archive" \
@@ -47,12 +53,20 @@ tar -xJf "$stage/$ffmpeg_archive" --strip-components=2 -C "$payload/bin" \
   "${ffmpeg_archive%.tar.xz}/bin/ffmpeg" "${ffmpeg_archive%.tar.xz}/bin/ffprobe"
 
 chmod 755 "$payload/bin/yt-dlp" "$payload/bin/deno"
-node scripts/write-tool-manifest.mjs "$payload/bin" docs/tool-manifest.json
 "$payload/bin/yt-dlp" --version
 "$payload/bin/deno" --version
 "$payload/bin/ffmpeg" -version
 "$payload/bin/ffprobe" -version
 
+if [[ ${1:-} == --electron-media ]]; then
+  cp src-tauri/resources/cacert.pem "$payload/"
+  mkdir -p .tools/electron
+  rm -rf .tools/electron/media
+  mv "$payload" .tools/electron/media
+  rmdir "$stage"
+  exit 0
+fi
+node scripts/write-tool-manifest.mjs "$payload/bin" docs/tool-manifest.json
 node scripts/desktop.mjs build --no-bundle --config '{"bundle":{"targets":["deb"]}}'
 install -m 755 src-tauri/target/release/caption-finder "$payload/bin/caption-finder"
 cp src-tauri/resources/cacert.pem "$payload/Resources/resources/"

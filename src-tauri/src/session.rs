@@ -1,5 +1,6 @@
 use std::{io::Write, path::PathBuf, sync::Arc};
-use tauri::Manager;
+use crate::runtime as shell;
+use shell::Manager;
 
 pub struct CookieFile(pub PathBuf);
 impl Drop for CookieFile {
@@ -7,12 +8,13 @@ impl Drop for CookieFile {
         let _ = std::fs::remove_file(&self.0);
     }
 }
+#[cfg(any(feature = "tauri-shell", test))]
 fn youtube_domain(domain: &str) -> bool {
     let domain = domain.trim_start_matches('.');
     domain == "youtube.com" || domain.ends_with(".youtube.com")
 }
 /// Private folder for runtime-only cookie snapshots. Never shared with the OS temp folder.
-pub fn dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub fn dir(app: &shell::AppHandle) -> Result<PathBuf, String> {
     let base = if crate::platform::portable() {
         crate::platform::data_dir()?.join("Cache")
     } else {
@@ -63,7 +65,8 @@ pub fn remove_own(dir: &std::path::Path) {
     }
 }
 /// Netscape cookie-file text for YouTube cookies, and whether a signed-in cookie is present.
-fn netscape(cookies: &[tauri::webview::cookie::Cookie<'_>], now: i64) -> (String, bool) {
+#[cfg(any(feature = "tauri-shell", test))]
+fn netscape(cookies: &[cookie::Cookie<'_>], now: i64) -> (String, bool) {
     let mut text = String::from("# Netscape HTTP Cookie File\n");
     let mut authenticated = false;
     for c in cookies {
@@ -114,7 +117,8 @@ fn netscape(cookies: &[tauri::webview::cookie::Cookie<'_>], now: i64) -> (String
     }
     (text, authenticated)
 }
-fn snapshot(app: &tauri::AppHandle) -> Result<String, String> {
+#[cfg(feature = "tauri-shell")]
+fn snapshot(app: &shell::AppHandle) -> Result<String, String> {
     let window = app
         .get_webview_window("main")
         .ok_or("App session is unavailable")?;
@@ -131,13 +135,13 @@ fn snapshot(app: &tauri::AppHandle) -> Result<String, String> {
     }
     Ok(text)
 }
-/// Whether the app's own browser session holds signed-in YouTube cookies. Reads them only to
-/// answer yes or no; nothing is written to disk.
-pub fn signed_in(app: &tauri::AppHandle) -> bool {
-    snapshot(app).is_ok()
+#[cfg(all(feature = "electron-worker", not(feature = "tauri-shell")))]
+fn snapshot(app: &shell::AppHandle) -> Result<String, String> {
+    app.cookie_snapshot()
 }
+pub fn signed_in(app: &shell::AppHandle) -> bool { snapshot(app).is_ok() }
 /// Check at enqueue time that the app session is signed in. Writes nothing to disk.
-pub fn preflight(app: &tauri::AppHandle, settings: &crate::model::Settings) -> Result<(), String> {
+pub fn preflight(app: &shell::AppHandle, settings: &crate::model::Settings) -> Result<(), String> {
     if settings.browser == "app" {
         snapshot(app)?;
     }
@@ -176,14 +180,14 @@ fn create_named(
 }
 /// Write yt-dlp metadata (it contains signed media links) to a private file that is removed when
 /// the returned guard is dropped. It is never written to the download folder.
-pub fn write_metadata(app: &tauri::AppHandle, json: &[u8]) -> Result<Arc<CookieFile>, String> {
+pub fn write_metadata(app: &shell::AppHandle, json: &[u8]) -> Result<Arc<CookieFile>, String> {
     let path = create_named(&dir(app)?, "youglish-info", "json", json)?;
     Ok(Arc::new(CookieFile(path)))
 }
 /// Take a fresh cookie snapshot. Call immediately before a yt-dlp run, not when queueing;
 /// the file lives only as long as the returned settings.
 pub fn prepare(
-    app: &tauri::AppHandle,
+    app: &shell::AppHandle,
     mut settings: crate::model::Settings,
 ) -> Result<crate::model::Settings, String> {
     if settings.browser != "app" {
@@ -219,7 +223,7 @@ mod tests {
         drop(b);
         assert!(!path.exists());
     }
-    use tauri::webview::cookie::{time::OffsetDateTime, Cookie};
+    use cookie::{time::OffsetDateTime, Cookie};
     fn fake(name: &str, domain: &str) -> Cookie<'static> {
         Cookie::build((name.to_string(), "fake-value"))
             .domain(domain.to_string())

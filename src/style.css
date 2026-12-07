@@ -1054,6 +1054,11 @@ div.check input {
 .match-list button {
   font-size: 13px;
 }
+.match-list button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
 .trim-details .download-filename {
   margin-top: 20px;
 }
