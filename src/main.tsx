@@ -230,7 +230,7 @@ function App() {
     [selectedLine, setSelectedLine] = useState(""),
     [candidate, setCandidate] = useState(""),
     [matches, setMatches] = useState<Match[]>([]),
-    [matchChosen, setMatchChosen] = useState(false),
+    [selectedMatch, setSelectedMatch] = useState<Match | null>(null),
     [pickerOpen, setPickerOpen] = useState(false),
     [matchStatus, setMatchStatus] = useState(""),
     [fileName, setFileName] = useState(""),
@@ -521,7 +521,7 @@ function App() {
       setFileName(safeFileName(line).slice(0, 90));
       setFileNameEdited(true);
     }
-    setMatchChosen(true);
+    setSelectedMatch(m);
     setPickerOpen(false);
     setResetVersion((n) => n + 1);
     setInValid(true);
@@ -582,7 +582,7 @@ function App() {
         setVideo(v);
         setResolution(defaultHeight(v.formats.map((f) => f.height ?? 0)));
         setMatches(found);
-        setMatchChosen(false);
+        setSelectedMatch(null);
         setPickerOpen(false);
         // A single Look Up match keeps the text already entered in File Name.
         if (found.length === 1) selectMatch(found[0], v, false);
@@ -728,6 +728,7 @@ function App() {
       setCandidate("");
       setVideo(null);
       setMatches([]);
+      setSelectedMatch(null);
       setSelectedLine("");
       setFileName("");
       setLocal(null);
@@ -1113,6 +1114,7 @@ function App() {
     setCandidate("");
     setVideo(null);
     setMatches([]);
+    setSelectedMatch(null);
     setSelectedLine("");
     setFileName("");
     setLocal(null);
@@ -1205,6 +1207,7 @@ function App() {
     setCandidate("");
     setVideo(null);
     setMatches([]);
+    setSelectedMatch(null);
     setSelectedLine("");
     setFileName("");
     if (searchMode === "videos") {
@@ -1345,7 +1348,7 @@ function App() {
     lengthValid &&
     inValid &&
     outValid &&
-    (matches.length <= 1 || matchChosen) &&
+    (matches.length <= 1 || selectedMatch !== null) &&
     validSection(start, end, video.duration);
   const enqueue = () =>
     act(async () => {
@@ -2391,7 +2394,7 @@ function App() {
                       setOutValid(true);
                       setLengthValid(true);
                       setMatches([]);
-                      setMatchChosen(false);
+                      setSelectedMatch(null);
                       setResetVersion((n) => n + 1);
                       setMatchStatus(t("Full video selected."));
                     }}
@@ -2427,9 +2430,9 @@ function App() {
                     onChange={(e) => {
                       dirtyName.current = true;
                       matchRequest.current++;
-                      setMatchChosen(false);
                       setFileName(e.target.value);
                       setMatches([]);
+                      setSelectedMatch(null);
                       setFileNameEdited(true);
                     }}
                     onBlur={() => {
@@ -2474,6 +2477,7 @@ function App() {
                   {matches.map((m, i) => (
                     <button
                       key={`${m.start}-${i}`}
+                      aria-pressed={selectedMatch === m}
                       onClick={() => selectMatch(m)}
                     >
                       {preciseTimestamp(m.start)} – {preciseTimestamp(m.end)}
