@@ -550,6 +550,15 @@ fn run_job(
         fail("The download worker hit an internal error. Retry the download.".into());
     }
 }
+fn append_diagnostic_line(tail: &mut String, line: &str) {
+    const TAIL_BYTES: usize = 16_384;
+    tail.push_str(line);
+    tail.push('\n');
+    if tail.len() > TAIL_BYTES {
+        let boundary = tail.ceil_char_boundary(tail.len() - TAIL_BYTES);
+        tail.drain(..boundary);
+    }
+}
 /// Returns true when it used saved metadata and the download failed in a way a fresh extraction
 /// might fix; the caller then runs it again without the saved metadata.
 fn download(
@@ -563,6 +572,7 @@ fn download(
     let mut files = None;
     let mut retry_fresh = false;
     let result = (|| -> Result<(), String> {
+        let trace = timing::Trace::new();
         let mut c = base(&s)?;
         let info_file = saved.as_ref().and_then(|json| session::write_metadata(&app, json).ok());
         let destination = PathBuf::from(&r.destination)
@@ -654,7 +664,9 @@ fn download(
             None => c.arg("--").arg(normalize(&r.url)?),
         };
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        trace.mark("launching");
         let mut child = platform::spawn(&mut c).map_err(|_| "Unable to start downloader")?;
+        trace.mark("process_started");
         {
             let mut map = jobs.lock().unwrap_or_else(|e| e.into_inner());
             let j = map.get_mut(&id).unwrap();
@@ -673,31 +685,32 @@ fn download(
             }
         }
         let stderr = child.stderr.take().unwrap();
-        let trace = timing::Trace::new();
         let err_trace = trace.clone();
         let errors = std::thread::spawn(move || {
             let mut tail = String::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                err_trace.mark_once("first_stderr");
                 err_trace.note(&line);
-                tail.push_str(&line);
-                tail.push('\n');
-                if tail.len() > 16384 {
-                    let mut boundary = tail.len() - 16384;
-                    while !tail.is_char_boundary(boundary) {
-                        boundary += 1;
-                    }
-                    tail.drain(..boundary);
-                }
+                append_diagnostic_line(&mut tail, &line);
             }
             tail
         });
         let mut rate_sample = std::time::Instant::now();
         let mut rate_bytes = 0_u64;
+        let mut stdout_errors = String::new();
         for line in BufReader::new(child.stdout.take().unwrap())
             .lines()
             .map_while(Result::ok)
         {
+            trace.mark_once("first_stdout");
             trace.note(&line);
+            let lower = line.to_ascii_lowercase();
+            if lower.starts_with("error:")
+                || lower.starts_with("warning:")
+                || lower.contains("http error")
+            {
+                append_diagnostic_line(&mut stdout_errors, &line);
+            }
             if line.starts_with("PROGRESS|") || line.starts_with("out_time_us=") {
                 trace.mark_once("first_progress");
             }
@@ -764,7 +777,8 @@ fn download(
         let status = child
             .wait()
             .map_err(|_| "Downloader did not exit cleanly")?;
-        let errors = errors.join().unwrap_or_default();
+        let stderr_errors = errors.join().unwrap_or_default();
+        let errors = diagnostics::output_text(stdout_errors.as_bytes(), stderr_errors.as_bytes());
         diagnostics::log_timed(diagnostics::Stage::Download, &s, status.code(), &errors, &trace);
         let post = timing::Trace::new();
         update(&app, &jobs, &id, |j| j.pid = 0);
