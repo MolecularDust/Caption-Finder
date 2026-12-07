@@ -60,7 +60,7 @@ Type a phrase, point the app at one channel, several channels, or a list of vide
 
 ## Install (Windows)
 
-Get the setup from the [releases page](https://github.com/MolecularDust/Caption-Finder/releases): `Caption-Finder-Setup_<version>_x64.exe`. It needs Windows 11 on an x64 PC. The WebView2 runtime that the app uses is included in Windows 11.
+Get the setup for your Windows PC from the [releases page](https://github.com/MolecularDust/Caption-Finder/releases). The Electron installer offers regular installation and portable mode.
 
 1. Close Caption Finder if it is running.
 2. Double-click the setup. Windows may warn that the app is from an unknown publisher, because it is not code-signed. Click **More info**, then **Run anyway**.

@@ -20,8 +20,8 @@ mkdirSync(out, { recursive: true });
 let input;
 if (process.platform === "win32")
   input = join(
-    "dist-installer",
-    artifactName(process.platform, process.arch, version),
+    "dist-electron",
+    artifactName(process.platform, process.arch, version).replace("-Setup_", "-Electron-Setup_"),
   );
 else if (process.platform === "darwin")
   input =
@@ -56,6 +56,12 @@ const build = {
     encoding: "utf8",
   }).trim(),
   tools: JSON.parse(readFileSync(manifestFile, "utf8")),
+  ...(process.platform === "win32" && {
+    ytDlpArchive: JSON.parse(readFileSync(
+      process.arch === "arm64" ? "docs/tool-downloads-windows-arm64.json" : "docs/tool-downloads-windows.json",
+      "utf8",
+    )).find((tool) => tool.name === "yt-dlp").electronArchive,
+  }),
 };
 writeFileSync(
   join(out, `Caption-Finder-Build_${version}_${label}.json`),
