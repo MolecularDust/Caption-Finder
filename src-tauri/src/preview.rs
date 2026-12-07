@@ -51,7 +51,7 @@ fn prune(dir: &std::path::Path) {
 }
 
 pub fn make(
-    app: &tauri::AppHandle,
+    app: &crate::runtime::AppHandle,
     settings: Settings,
     saved: Option<Arc<Vec<u8>>>,
     id: &str,

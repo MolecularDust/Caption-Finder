@@ -35,7 +35,7 @@ const tools = JSON.parse(
     "utf8",
   ),
 );
-mkdirSync(".tools/bin", { recursive: true });
+mkdirSync(".tools", { recursive: true });
 function find(dir, name) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
@@ -46,7 +46,7 @@ function find(dir, name) {
     }
   }
 }
-for (const tool of tools) {
+async function downloadVerified(tool) {
   const archive = resolve(".tools", tool.asset);
   if (
     !existsSync(archive) ||
@@ -63,23 +63,43 @@ for (const tool of tools) {
     tool.sha256
   )
     throw Error(`Checksum mismatch: ${tool.name}`);
-  if (tool.archive) {
-    const dest = resolve(
-      ".tools/extracted",
-      tool.name + "-" + tool.sha256.slice(0, 12),
-    );
-    mkdirSync(dest, { recursive: true });
-    const r = spawnSync("tar.exe", ["-xf", archive, "-C", dest], {
-      stdio: "inherit",
-    });
-    if (r.status !== 0) throw Error("Extraction failed");
-    for (const name of tool.name === "ffmpeg"
-      ? ["ffmpeg", "ffprobe"]
-      : ["deno"]) {
-      const src = find(dest, `${name}.exe`);
-      if (!src) throw Error(`Missing ${name}`);
-      copyVerified(src, `.tools/bin/${name}.exe`);
-    }
-  } else copyVerified(archive, `.tools/bin/${tool.name}.exe`);
+  return archive;
 }
-console.log(`Verified and installed Windows ${process.arch} media tools.`);
+const electronTarget = process.argv[2];
+if (electronTarget) {
+  const { url, electronArchive } = tools.find((tool) => tool.name === "yt-dlp");
+  const archive = await downloadVerified({
+    ...electronArchive,
+    url: new URL(electronArchive.asset, url),
+  });
+  mkdirSync(electronTarget, { recursive: true });
+  const result = spawnSync("tar.exe", ["-xf", archive, "-C", electronTarget], {
+    stdio: "inherit",
+  });
+  if (result.status !== 0 || !existsSync(join(electronTarget, "yt-dlp.exe")))
+    throw Error("Could not extract the pinned Electron downloader");
+} else {
+  mkdirSync(".tools/bin", { recursive: true });
+  for (const tool of tools) {
+    const archive = await downloadVerified(tool);
+    if (tool.archive) {
+      const dest = resolve(
+        ".tools/extracted",
+        tool.name + "-" + tool.sha256.slice(0, 12),
+      );
+      mkdirSync(dest, { recursive: true });
+      const r = spawnSync("tar.exe", ["-xf", archive, "-C", dest], {
+        stdio: "inherit",
+      });
+      if (r.status !== 0) throw Error("Extraction failed");
+      for (const name of tool.name === "ffmpeg"
+        ? ["ffmpeg", "ffprobe"]
+        : ["deno"]) {
+        const src = find(dest, `${name}.exe`);
+        if (!src) throw Error(`Missing ${name}`);
+        copyVerified(src, `.tools/bin/${name}.exe`);
+      }
+    } else copyVerified(archive, `.tools/bin/${tool.name}.exe`);
+  }
+  console.log(`Verified and installed Windows ${process.arch} media tools.`);
+}

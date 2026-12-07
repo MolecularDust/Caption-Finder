@@ -147,6 +147,8 @@ Presets live outside the app's own folders on purpose: a reset or a reinstall le
 
 ## Development
 
+Electron development and packaging instructions are in [docs/ELECTRON.md](docs/ELECTRON.md).
+
 Caption Finder is a [Tauri](https://tauri.app) desktop app (React and TypeScript in the window, Rust behind it) that drives [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg. Windows 11 (x64) and macOS (Apple silicon) both work; see [Windows](#windows).
 
 Prerequisites: Node.js (24 LTS), Rust (the version is pinned in `rust-toolchain.toml`; `rustup` installs it), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system. On Windows that means the Visual Studio C++ Build Tools (the Desktop development with C++ workload) and the WebView2 runtime.

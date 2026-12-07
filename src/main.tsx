@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke, isDesktop, listen, previewURL } from "./desktop";
 import {
   safeFileName,
   fileNameNeedsFix,
@@ -351,7 +350,7 @@ function App() {
     }
   };
   useEffect(() => {
-    if (!isTauri()) {
+    if (!isDesktop()) {
       setOrigin(window.location.origin);
       setMatchStatus(
         t("Browser preview: open the desktop app for subtitle matching and downloads."),
@@ -470,7 +469,7 @@ function App() {
   }, [local]);
   // Cuts a small low-resolution copy around the selection and plays it here instead.
   const loadLocalPreview = async () => {
-    if (!video || !isTauri()) return;
+    if (!video || !isDesktop()) return;
     const id = video.id;
     const a = Math.max(0, start - padding - 30);
     const b = Math.min(video.duration, a + 179, end + padding + 30);
@@ -479,7 +478,7 @@ function App() {
       const path = await invoke<string>("make_preview", { id, start: a, end: b });
       if (candidateRef.current !== id) return;
       setReady(false);
-      setLocal({ url: convertFileSrc(path), offset: a, length: b - a });
+      setLocal({ url: previewURL(path), offset: a, length: b - a });
       setLocalStatus("");
       setPlayerError("");
     } catch (e) {
@@ -534,7 +533,7 @@ function App() {
       const text = (phrase ?? fileName).trim(),
         id = selectedId ?? candidateRef.current;
       if (!id || !text) return;
-      if (!isTauri()) {
+      if (!isDesktop()) {
         setMatchStatus(t("Open the desktop app to retrieve and match subtitles."));
         return;
       }
@@ -761,7 +760,7 @@ function App() {
       });
   // Files can change under the app (Finder), so look again whenever the window comes forward.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     const again = () => void refreshPresets();
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
@@ -826,7 +825,7 @@ function App() {
     removeChannels(items.filter((c) => own.has(c.source)));
   };
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     void (async () => {
       // Presets saved by earlier versions lived in the browser storage; move them to files.
       try {
@@ -881,7 +880,7 @@ function App() {
   }, [presetMenu, chipMenu, areaMenu]);
   // Each mode has its own presets: reload them when the mode changes.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     setPresets([]);
     let saved: string[] | null = null;
     try {
@@ -949,9 +948,9 @@ function App() {
     lookupNow.current = null;
     setChannelNote("");
     setLookingUpVideo(video);
-    if (isTauri()) void invoke("cancel_channel_lookups");
+    if (isDesktop()) void invoke("cancel_channel_lookups");
     if (
-      !isTauri() ||
+      !isDesktop() ||
       searchMode === "videos" ||
       (!video && (text.length < 2 || looksLikeChannel(text)))
     ) {
@@ -1172,7 +1171,7 @@ function App() {
       });
       return;
     }
-    if (!isTauri()) {
+    if (!isDesktop()) {
       setSearchStatus({
         state: "error",
         scanned: 0,
@@ -1288,7 +1287,7 @@ function App() {
   // macOS can refuse this app access to a browser's cookies; ask, and recheck when the user
   // comes back from System Settings.
   const checkBrowserAccess = (browser: string) => {
-    if (!isTauri() || !browser || browser === "app") {
+    if (!isDesktop() || !browser || browser === "app") {
       setBrowserAccess("");
       return;
     }
@@ -1298,7 +1297,7 @@ function App() {
   };
   // The app's own YouTube session works only once the user has signed in inside the app.
   const checkAppSession = () => {
-    if (!isTauri() || settings.browser !== "app") {
+    if (!isDesktop() || settings.browser !== "app") {
       setAppSession(null);
       return;
     }

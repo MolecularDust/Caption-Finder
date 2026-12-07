@@ -458,6 +458,7 @@ dependencies = [
 name = "caption-finder"
 version = "0.1.2"
 dependencies = [
+ "cookie",
  "libc",
  "rfd",
  "serde",
@@ -466,6 +467,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-drag",
+ "tokio",
  "url",
  "uuid",
  "windows-sys 0.61.2",

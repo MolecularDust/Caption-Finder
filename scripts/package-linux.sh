@@ -22,10 +22,16 @@ case "$(uname -m)" in
 esac
 
 version=$(node -p "require('./package.json').version")
-mkdir -p .tools dist-linux
+mkdir -p .tools
+if [[ ${1:-} != --electron-media ]]; then mkdir -p dist-linux; fi
 stage=$(mktemp -d .tools/linux-package-XXXXXX)
-payload="$stage/Caption Finder"
-mkdir -p "$payload/bin" "$payload/Resources/resources"
+if [[ ${1:-} == --electron-media ]]; then
+  payload="$stage/media"
+else
+  payload="$stage/Caption Finder"
+fi
+mkdir -p "$payload/bin"
+if [[ ${1:-} != --electron-media ]]; then mkdir -p "$payload/Resources/resources"; fi
 
 download() {
   local url=$1 checksum=$2 destination=$3
@@ -47,12 +53,20 @@ tar -xJf "$stage/$ffmpeg_archive" --strip-components=2 -C "$payload/bin" \
   "${ffmpeg_archive%.tar.xz}/bin/ffmpeg" "${ffmpeg_archive%.tar.xz}/bin/ffprobe"
 
 chmod 755 "$payload/bin/yt-dlp" "$payload/bin/deno"
-node scripts/write-tool-manifest.mjs "$payload/bin" docs/tool-manifest.json
 "$payload/bin/yt-dlp" --version
 "$payload/bin/deno" --version
 "$payload/bin/ffmpeg" -version
 "$payload/bin/ffprobe" -version
 
+if [[ ${1:-} == --electron-media ]]; then
+  cp src-tauri/resources/cacert.pem "$payload/"
+  mkdir -p .tools/electron
+  rm -rf .tools/electron/media
+  mv "$payload" .tools/electron/media
+  rmdir "$stage"
+  exit 0
+fi
+node scripts/write-tool-manifest.mjs "$payload/bin" docs/tool-manifest.json
 node scripts/desktop.mjs build --no-bundle --config '{"bundle":{"targets":["deb"]}}'
 install -m 755 src-tauri/target/release/caption-finder "$payload/bin/caption-finder"
 cp src-tauri/resources/cacert.pem "$payload/Resources/resources/"

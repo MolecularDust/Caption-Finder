@@ -43,3 +43,5 @@ dist-installer/
 dist-release/
 dist-linux/
 __pycache__/
+
+dist-electron/

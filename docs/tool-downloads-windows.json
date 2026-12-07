@@ -5,7 +5,11 @@
     "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.exe",
     "archive": false,
     "name": "yt-dlp",
-    "asset": "yt-dlp.exe"
+    "asset": "yt-dlp.exe",
+    "electronArchive": {
+      "asset": "yt-dlp_win.zip",
+      "sha256": "f5b1b60670e58b85079603c2c86e4a55ca71f50247061322ed7eec193dd65ea5"
+    }
   },
   {
     "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
