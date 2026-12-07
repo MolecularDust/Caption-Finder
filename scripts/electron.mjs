@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { resolve, join, delimiter } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { stageCrt } from "./windows-payload.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 process.chdir(root);
@@ -28,8 +29,8 @@ if (existsSync(".tools/cargo/bin/cargo")) {
   env.CARGO_HOME ||= resolve(".tools/cargo");
   env.RUSTUP_HOME ||= resolve(".tools/rustup");
 }
-function run(cmd, args) {
-  const result = spawnSync(cmd, args, { stdio: "inherit", env });
+function run(cmd, args, commandEnv = env) {
+  const result = spawnSync(cmd, args, { stdio: "inherit", env: commandEnv });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${cmd} failed (${result.status})`);
 }
@@ -113,12 +114,48 @@ stageMedia();
 node("node_modules/typescript/bin/tsc", "-b");
 node("node_modules/vite/bin/vite.js", "build");
 if (action === "package") {
+  const builderArgs = process.argv.slice(3);
+  const windowsSetup = process.platform === "win32" && builderArgs.length === 0;
   node(
     "node_modules/electron-builder/cli.js",
     "--config",
     "electron-builder.cjs",
-    ...process.argv.slice(3),
+    ...(windowsSetup ? ["--dir"] : builderArgs),
   );
+  if (windowsSetup) {
+    const require = createRequire(import.meta.url);
+    const {
+      getMakeNsisPath,
+    } = require("app-builder-lib/out/toolsets/windows.js");
+    const { path: makensis, env: nsisEnv } = await getMakeNsisPath();
+    const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+    const payload = resolve(
+      "dist-electron",
+      process.arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked",
+    );
+    if (!existsSync(join(payload, "Caption Finder Electron.exe")))
+      throw new Error("Missing packaged Electron payload");
+    run(
+      makensis,
+      [
+        "/DELECTRON_APP",
+        "/DPAYLOAD=" + payload,
+        "/DOUTFILE=" +
+          resolve(
+            "dist-electron",
+            "Caption-Finder-Electron-Setup_" +
+              version +
+              "_Windows_" +
+              process.arch +
+              ".exe",
+          ),
+        "/DICON=" + resolve("src-tauri/icons/icon.ico"),
+        "/DVERSION=" + version,
+        resolve("scripts/installer/CaptionFinderSetup.nsi"),
+      ],
+      { ...env, ...nsisEnv },
+    );
+  }
 } else if (action === "dev") {
   const child = spawn(process.execPath, ["node_modules/electron/cli.js", "."], {
     stdio: "inherit",
