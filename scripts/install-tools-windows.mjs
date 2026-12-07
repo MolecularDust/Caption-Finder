@@ -3,6 +3,7 @@ import {
   readFileSync,
   writeFileSync,
   copyFileSync,
+  renameSync,
   readdirSync,
   statSync,
   existsSync,
@@ -76,8 +77,14 @@ if (electronTarget) {
   const result = spawnSync("tar.exe", ["-xf", archive, "-C", electronTarget], {
     stdio: "inherit",
   });
-  if (result.status !== 0 || !existsSync(join(electronTarget, "yt-dlp.exe")))
+  const executable = join(
+    electronTarget,
+    process.arch === "arm64" ? "yt-dlp_arm64.exe" : "yt-dlp.exe",
+  );
+  if (result.status !== 0 || !existsSync(executable))
     throw Error("Could not extract the pinned Electron downloader");
+  if (process.arch === "arm64")
+    renameSync(executable, join(electronTarget, "yt-dlp.exe"));
 } else {
   mkdirSync(".tools/bin", { recursive: true });
   for (const tool of tools) {
