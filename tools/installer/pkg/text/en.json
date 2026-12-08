@@ -5,7 +5,7 @@
  "w_h": "What happens next",
  "w_li1": "Click <b>Continue</b> through the next screens, then <b>Install</b>. Your Mac asks for your password once.",
  "w_li2": "Caption Finder opens by itself when it is done.",
- "w_muted": "Needs macOS 11 (Big Sur) or newer on a Mac with Apple silicon.",
+ "w_muted": "Needs macOS @MIN_OS@ or newer on a Mac with @ARCH_NAME@.",
  "r_title": "Before you search",
  "r_p": "Caption Finder reads captions from YouTube. Some videos only open for a signed-in viewer, so the app can borrow the sign-in from your browser or use its own. Nothing is sent anywhere except to YouTube.",
  "r_b_h": "Using Chrome's or Firefox's sign-in",
