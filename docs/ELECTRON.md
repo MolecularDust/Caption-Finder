@@ -11,7 +11,9 @@ Electron runs the existing React UI and starts the Rust media engine as a privat
 
 ## Package
 
-Run `npm run package:electron` on the target OS and architecture. Output goes to `dist-electron`. The Electron build uses the official unpacked yt-dlp on Windows to avoid unpacking the downloader on every invocation. Windows setup uses Caption Finder’s existing NSIS wizard with regular and portable options. The other targets are macOS DMG and Linux AppImage. The existing release workflows still build Tauri installers. macOS test packages use ad hoc signatures.
+Run `npm run package:electron` on the target OS and architecture. Output goes to `dist-electron`. The Electron build uses the official unpacked yt-dlp on Windows to avoid unpacking the downloader on every invocation. Windows setup uses Caption Finder’s existing NSIS wizard with regular and portable options. On macOS, install the pinned tools, then run `npm run package:macos-installer` for the Electron app, isolated startup smoke check, and existing guided installer with the classic yellow package icon. The desktop workflow builds Electron on Windows and macOS; Linux retains its Tauri package. Manual workflow runs can select one native platform. Mac packages use ad hoc signatures.
+
+Public release downloads contain macOS/Windows installers and source archives only. Keep tool manifests and checksum text in Actions artifacts or local verification records instead of attaching them to the download page.
 
 On first launch the regular Electron app copies existing Tauri settings and presets into its own data folder if they are available there. Sign in again through Account & Settings to create the separate Electron YouTube session. Windows portable builds keep their data alongside the portable executable.
 

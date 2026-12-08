@@ -26,6 +26,7 @@
     "build:worker": "node scripts/electron.mjs worker",
     "build:electron": "node scripts/electron.mjs build",
     "package:electron": "node scripts/electron.mjs package",
+    "package:macos-installer": "node scripts/package-electron-macos.mjs",
     "test:electron": "node --test electron/*.test.mjs"
   },
   "dependencies": {
