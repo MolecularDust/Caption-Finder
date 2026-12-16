@@ -42,6 +42,8 @@ def main():
     for path in sorted(glob.glob(os.path.join(HERE, "text", "*.json"))):
         code = os.path.basename(path)[:-5]
         t = {**en, **json.load(open(path))}
+        if len(sys.argv) > 3:
+            t["w_muted"] = t["w_muted"].replace("@MIN_OS@", sys.argv[2]).replace("@ARCH_NAME@", sys.argv[3])
         folder = os.path.join(out, code + ".lproj")
         os.makedirs(folder, exist_ok=True)
         for name, blocks in PAGES.items():

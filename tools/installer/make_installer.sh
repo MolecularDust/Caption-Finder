@@ -21,6 +21,15 @@ BOX=tools/installer/assets/classic-package.png
 [ -f "$BOX" ] || { echo "Missing pinned classic yellow package icon: $BOX" >&2; exit 1; }
 [ -d "$APP" ] || { echo "No app at $APP. Build it first (npm run package:app)." >&2; exit 1; }
 codesign --verify --deep --strict "$APP" || { echo "The app's signature is not valid." >&2; exit 1; }
+EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+ARCHITECTURES="$(lipo -archs "$APP/Contents/MacOS/$EXECUTABLE")"
+case "$ARCHITECTURES" in
+    arm64) ARCH_NAME="Apple silicon" ;;
+    x86_64) ARCH_NAME="Intel" ;;
+    *) echo "Expected a native Apple silicon or Intel app, got: $ARCHITECTURES" >&2; exit 1 ;;
+esac
+MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")"
+[[ "$MIN_OS" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "Invalid minimum macOS version" >&2; exit 1; }
 VERSION="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
 HERE=tools/installer
 OUT=src-tauri/target/release/bundle/installer
@@ -55,14 +64,20 @@ components = plistlib.load(open(p, "rb"))
 for c in components:
     c["BundleIsRelocatable"] = False
     c["BundleOverwriteAction"] = "upgrade"
+    if c.get("RootRelativeBundlePath") == "Caption Finder.app":
+        # Tauri -> Electron changes the identifier. Without this, PackageKit installs
+        # another copy in a .localized folder and leaves the old app at our launch path.
+        # preinstall accepts only our two known identities at this exact destination.
+        c["BundleHasStrictIdentifier"] = False
 plistlib.dump(components, open(p, "wb"))
 PY
 pkgbuild --root "$WORK/root" --component-plist "$WORK/components.plist" --install-location /Applications \
          --identifier local.mike.CaptionFinder --version "$VERSION" --ownership recommended \
          --scripts "$HERE/pkg/scripts" "$WORK/Caption-Finder-component.pkg" >/dev/null
 mkdir "$WORK/resources"
-python3 "$HERE/pkg/make_pages.py" "$WORK/resources"
-sed "s/@VERSION@/$VERSION/" "$HERE/pkg/distribution.xml" > "$WORK/distribution.xml"
+python3 "$HERE/pkg/make_pages.py" "$WORK/resources" "$MIN_OS" "$ARCH_NAME"
+sed -e "s/@VERSION@/$VERSION/" -e "s/@ARCHITECTURES@/$ARCHITECTURES/" -e "s/@MIN_OS@/$MIN_OS/" \
+    "$HERE/pkg/distribution.xml" > "$WORK/distribution.xml"
 productbuild --distribution "$WORK/distribution.xml" --resources "$WORK/resources" \
              --package-path "$WORK" "$WORK/Caption-Finder.pkg" >/dev/null
 
