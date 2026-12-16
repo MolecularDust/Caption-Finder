@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke, isDesktop, listen, previewURL } from "./desktop";
 import {
   safeFileName,
   fileNameNeedsFix,
@@ -27,6 +26,7 @@ import {
 import {
   findSubtitleMatches,
   matchContext,
+  matchLine,
   type Cue,
   defaultHeight,
   type Match,
@@ -230,7 +230,7 @@ function App() {
     [selectedLine, setSelectedLine] = useState(""),
     [candidate, setCandidate] = useState(""),
     [matches, setMatches] = useState<Match[]>([]),
-    [matchChosen, setMatchChosen] = useState(false),
+    [selectedMatch, setSelectedMatch] = useState<Match | null>(null),
     [pickerOpen, setPickerOpen] = useState(false),
     [matchStatus, setMatchStatus] = useState(""),
     [fileName, setFileName] = useState(""),
@@ -351,7 +351,7 @@ function App() {
     }
   };
   useEffect(() => {
-    if (!isTauri()) {
+    if (!isDesktop()) {
       setOrigin(window.location.origin);
       setMatchStatus(
         t("Browser preview: open the desktop app for subtitle matching and downloads."),
@@ -470,7 +470,7 @@ function App() {
   }, [local]);
   // Cuts a small low-resolution copy around the selection and plays it here instead.
   const loadLocalPreview = async () => {
-    if (!video || !isTauri()) return;
+    if (!video || !isDesktop()) return;
     const id = video.id;
     const a = Math.max(0, start - padding - 30);
     const b = Math.min(video.duration, a + 179, end + padding + 30);
@@ -479,7 +479,7 @@ function App() {
       const path = await invoke<string>("make_preview", { id, start: a, end: b });
       if (candidateRef.current !== id) return;
       setReady(false);
-      setLocal({ url: convertFileSrc(path), offset: a, length: b - a });
+      setLocal({ url: previewURL(path), offset: a, length: b - a });
       setLocalStatus("");
       setPlayerError("");
     } catch (e) {
@@ -513,9 +513,15 @@ function App() {
     await invoke("save_settings", { settings: next });
     setSettings(next);
   };
-  const selectMatch = (m: Match, v = video) => {
+  const selectMatch = (m: Match, v = video, updateFileName = true) => {
     if (!v) return;
-    setMatchChosen(true);
+    const line = matchLine(captionCues.current, m) || m.text;
+    setSelectedLine(line);
+    if (updateFileName) {
+      setFileName(safeFileName(line).slice(0, 90));
+      setFileNameEdited(true);
+    }
+    setSelectedMatch(m);
     setPickerOpen(false);
     setResetVersion((n) => n + 1);
     setInValid(true);
@@ -534,7 +540,7 @@ function App() {
       const text = (phrase ?? fileName).trim(),
         id = selectedId ?? candidateRef.current;
       if (!id || !text) return;
-      if (!isTauri()) {
+      if (!isDesktop()) {
         setMatchStatus(t("Open the desktop app to retrieve and match subtitles."));
         return;
       }
@@ -576,9 +582,10 @@ function App() {
         setVideo(v);
         setResolution(defaultHeight(v.formats.map((f) => f.height ?? 0)));
         setMatches(found);
-        setMatchChosen(false);
+        setSelectedMatch(null);
         setPickerOpen(false);
-        if (found.length === 1) selectMatch(found[0], v);
+        // A single Look Up match keeps the text already entered in File Name.
+        if (found.length === 1) selectMatch(found[0], v, false);
         else if (found.length) {
           setMatchStatus(
             t("{count, plural, one {# match} other {# matches}} — choose the occurrence you want.", { count: found.length }),
@@ -649,7 +656,6 @@ function App() {
     setLocalStatus("");
     setSelectedId(r.video.id);
     setCandidate(r.video.id);
-    setSelectedLine(r.line);
     setPlayerError("");
     // Reselecting the video already in the player keeps it ready: nothing is reloaded.
     if (frameVideo.current !== r.video.id || local) setReady(false);
@@ -664,8 +670,6 @@ function App() {
     setVideo(r.video);
     setMatches(r.matches);
     setResolution(defaultHeight(r.video.formats.map((f) => f.height ?? 0)));
-    setFileName(safeFileName(r.line).slice(0, 90));
-    setFileNameEdited(true);
     selectMatch(first, r.video);
   };
   // The caption kind a search was started with, so its results and the video later opened
@@ -724,6 +728,7 @@ function App() {
       setCandidate("");
       setVideo(null);
       setMatches([]);
+      setSelectedMatch(null);
       setSelectedLine("");
       setFileName("");
       setLocal(null);
@@ -761,7 +766,7 @@ function App() {
       });
   // Files can change under the app (Finder), so look again whenever the window comes forward.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     const again = () => void refreshPresets();
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
@@ -826,7 +831,7 @@ function App() {
     removeChannels(items.filter((c) => own.has(c.source)));
   };
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     void (async () => {
       // Presets saved by earlier versions lived in the browser storage; move them to files.
       try {
@@ -881,7 +886,7 @@ function App() {
   }, [presetMenu, chipMenu, areaMenu]);
   // Each mode has its own presets: reload them when the mode changes.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     setPresets([]);
     let saved: string[] | null = null;
     try {
@@ -949,9 +954,9 @@ function App() {
     lookupNow.current = null;
     setChannelNote("");
     setLookingUpVideo(video);
-    if (isTauri()) void invoke("cancel_channel_lookups");
+    if (isDesktop()) void invoke("cancel_channel_lookups");
     if (
-      !isTauri() ||
+      !isDesktop() ||
       searchMode === "videos" ||
       (!video && (text.length < 2 || looksLikeChannel(text)))
     ) {
@@ -1109,6 +1114,7 @@ function App() {
     setCandidate("");
     setVideo(null);
     setMatches([]);
+    setSelectedMatch(null);
     setSelectedLine("");
     setFileName("");
     setLocal(null);
@@ -1172,7 +1178,7 @@ function App() {
       });
       return;
     }
-    if (!isTauri()) {
+    if (!isDesktop()) {
       setSearchStatus({
         state: "error",
         scanned: 0,
@@ -1201,6 +1207,7 @@ function App() {
     setCandidate("");
     setVideo(null);
     setMatches([]);
+    setSelectedMatch(null);
     setSelectedLine("");
     setFileName("");
     if (searchMode === "videos") {
@@ -1288,7 +1295,7 @@ function App() {
   // macOS can refuse this app access to a browser's cookies; ask, and recheck when the user
   // comes back from System Settings.
   const checkBrowserAccess = (browser: string) => {
-    if (!isTauri() || !browser || browser === "app") {
+    if (!isDesktop() || !browser || browser === "app") {
       setBrowserAccess("");
       return;
     }
@@ -1298,7 +1305,7 @@ function App() {
   };
   // The app's own YouTube session works only once the user has signed in inside the app.
   const checkAppSession = () => {
-    if (!isTauri() || settings.browser !== "app") {
+    if (!isDesktop() || settings.browser !== "app") {
       setAppSession(null);
       return;
     }
@@ -1341,7 +1348,7 @@ function App() {
     lengthValid &&
     inValid &&
     outValid &&
-    (matches.length <= 1 || matchChosen) &&
+    (matches.length <= 1 || selectedMatch !== null) &&
     validSection(start, end, video.duration);
   const enqueue = () =>
     act(async () => {
@@ -2387,7 +2394,7 @@ function App() {
                       setOutValid(true);
                       setLengthValid(true);
                       setMatches([]);
-                      setMatchChosen(false);
+                      setSelectedMatch(null);
                       setResetVersion((n) => n + 1);
                       setMatchStatus(t("Full video selected."));
                     }}
@@ -2423,9 +2430,9 @@ function App() {
                     onChange={(e) => {
                       dirtyName.current = true;
                       matchRequest.current++;
-                      setMatchChosen(false);
                       setFileName(e.target.value);
                       setMatches([]);
+                      setSelectedMatch(null);
                       setFileNameEdited(true);
                     }}
                     onBlur={() => {
@@ -2470,6 +2477,7 @@ function App() {
                   {matches.map((m, i) => (
                     <button
                       key={`${m.start}-${i}`}
+                      aria-pressed={selectedMatch === m}
                       onClick={() => selectMatch(m)}
                     >
                       {preciseTimestamp(m.start)} – {preciseTimestamp(m.end)}

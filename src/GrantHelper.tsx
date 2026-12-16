@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./desktop";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import appIcon from "./assets/app-icon.png?inline";
 import { t, tx, tb } from "./i18n";
@@ -21,9 +21,10 @@ export default function GrantHelper() {
     if (!bundle) return;
     setError("");
     // The plugin wants the icon as a full "data:image/png;base64,…" string, prefix included.
-    startDrag({ item: [bundle], icon: appIcon }).catch((err) =>
-      setError(tb(String(err))),
-    );
+    const drag = window.captionDesktop
+      ? invoke("drag_app_bundle")
+      : startDrag({ item: [bundle], icon: appIcon });
+    drag.catch((err) => setError(tb(String(err))));
   };
   return (
     <div className="helper">

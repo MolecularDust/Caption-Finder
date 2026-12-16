@@ -22,8 +22,12 @@ Unicode true
   !define VERSION "0.1.0"
 !endif
 
-!define APPNAME "Caption Finder"
-!define EXE "Caption Finder.exe"
+!ifdef ELECTRON_APP
+  !define APPNAME "Caption Finder Electron"
+!else
+  !define APPNAME "Caption Finder"
+!endif
+!define EXE "${APPNAME}.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
 !define DEFAULT_INSTDIR "$LOCALAPPDATA\Programs\${APPNAME}"
 
@@ -170,7 +174,7 @@ Section "Install"
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   ${Else}
-    ; Portable copies keep settings, WebView2 data and caches beside the program.
+    ; Portable copies keep settings, browser data and caches beside the program.
     FileOpen $0 "$INSTDIR\portable.marker" w
     FileWrite $0 "Caption Finder portable data mode v1$\r$\n"
     FileClose $0

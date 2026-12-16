@@ -5,6 +5,19 @@ pub fn binary(name: &str) -> Result<PathBuf, String> {
     } else {
         name.to_string()
     };
+    #[cfg(feature = "electron-worker")]
+    if let Some(root) = std::env::var_os("CAPTION_FINDER_MEDIA_ROOT") {
+        let root = PathBuf::from(root);
+        let candidate = if cfg!(target_os = "macos") && name == "yt-dlp" {
+            root.join("yt-dlp/yt-dlp_macos")
+        } else if cfg!(windows) && name == "yt-dlp.exe" {
+            root.join("yt-dlp/yt-dlp.exe")
+        } else {
+            root.join("bin").join(&name)
+        };
+        if candidate.is_file() { return Ok(candidate); }
+        return Err(format!("{name} is missing from the prepared media tools"));
+    }
     let exe = std::env::current_exe().map_err(|_| "Cannot locate application")?;
     #[cfg(target_os = "macos")]
     if name == "yt-dlp" {
@@ -57,18 +70,18 @@ pub fn set_cache_dir(path: PathBuf) {
     }
     let _ = CACHE_DIR.set(path);
 }
-/// The yt-dlp cache folder, unless caching is disabled (YOUGLISH_NO_CACHE=1, for timing comparisons).
+/// The yt-dlp cache folder, unless caching is disabled (CAPTION_FINDER_NO_CACHE=1, for timing comparisons).
 pub fn cache_dir() -> Option<&'static PathBuf> {
-    if std::env::var_os("YOUGLISH_NO_CACHE").is_some_and(|v| v == "1") {
+    if std::env::var_os("CAPTION_FINDER_NO_CACHE").is_some_and(|v| v == "1") {
         return None;
     }
     CACHE_DIR.get()
 }
 /// Deno's JIT needs a signing entitlement on macOS that the release build does not have, so it can only be
-/// enabled there in development builds (YOUGLISH_DENO_JIT=1). Windows has no such restriction.
+/// enabled there in development builds (CAPTION_FINDER_DENO_JIT=1). Windows has no such restriction.
 pub fn deno_jit() -> bool {
     cfg!(windows)
-        || (cfg!(debug_assertions) && std::env::var_os("YOUGLISH_DENO_JIT").is_some_and(|v| v == "1"))
+        || (cfg!(debug_assertions) && std::env::var_os("CAPTION_FINDER_DENO_JIT").is_some_and(|v| v == "1"))
 }
 pub fn command(name: &str) -> Result<Command, String> {
     let mut c = Command::new(binary(name)?);
@@ -91,11 +104,11 @@ pub fn command(name: &str) -> Result<Command, String> {
     } else if cfg!(debug_assertions) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/cacert.pem")
     } else {
-        return Err("Bundled certificate store is missing".into());
+        bundled_ca
     };
-    if ca.is_file() {
-        c.env("SSL_CERT_FILE", ca);
-    }
+    #[cfg(feature = "electron-worker")]
+    let ca = std::env::var_os("CAPTION_FINDER_MEDIA_ROOT").map(|root| PathBuf::from(root).join("cacert.pem")).unwrap_or(ca);
+    if ca.is_file() { c.env("SSL_CERT_FILE", ca); } else { return Err("Bundled certificate store is missing".into()); }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -169,6 +182,8 @@ mod tests {
 mod windows_process;
 
 pub fn portable() -> bool {
+    #[cfg(feature = "electron-worker")]
+    if std::env::var_os("CAPTION_FINDER_WORKER_DATA").is_some() { return false; }
     cfg!(windows)
         && std::env::current_exe()
             .ok()
@@ -239,13 +254,13 @@ pub fn installed_browsers() -> Vec<String> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "electron-worker")))]
 pub use windows_process::{output, spawn};
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(feature = "electron-worker")))]
 pub fn spawn(c: &mut Command) -> std::io::Result<std::process::Child> {
     c.spawn()
 }
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(feature = "electron-worker")))]
 pub fn output(c: &mut Command) -> std::io::Result<std::process::Output> {
     c.output()
 }
@@ -277,3 +292,71 @@ mod process_tests {
         assert!(!process_alive(2_147_483_646));
     }
 }
+
+// Every worker media process is tracked, including captions and post-processing. The spawn
+// lock and closing flag prevent a new child appearing between shutdown and cancellation.
+#[cfg(feature = "electron-worker")]
+mod tracked {
+    use super::*;
+    use std::{collections::HashSet, io, process::{ExitStatus, Output, Stdio}, sync::{Mutex, OnceLock}};
+    #[cfg(windows)]
+    type NativeChild = super::windows_process::ManagedChild;
+    #[cfg(not(windows))]
+    type NativeChild = std::process::Child;
+    #[derive(Default)]
+    struct Registry { closing: bool, pids: HashSet<u32> }
+    fn registry() -> &'static Mutex<Registry> {
+        static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+        REGISTRY.get_or_init(Default::default)
+    }
+    pub struct TrackedChild { child: Option<NativeChild>, pid: u32 }
+    impl std::ops::Deref for TrackedChild { type Target = NativeChild; fn deref(&self) -> &NativeChild { self.child.as_ref().unwrap() } }
+    impl std::ops::DerefMut for TrackedChild { fn deref_mut(&mut self) -> &mut NativeChild { self.child.as_mut().unwrap() } }
+    impl TrackedChild {
+        pub fn wait(&mut self) -> io::Result<ExitStatus> {
+            let status = self.child.as_mut().unwrap().wait();
+            if status.is_ok() { registry().lock().unwrap().pids.remove(&self.pid); }
+            status
+        }
+        pub fn wait_with_output(mut self) -> io::Result<Output> {
+            let output = self.child.take().unwrap().wait_with_output();
+            registry().lock().unwrap().pids.remove(&self.pid);
+            output
+        }
+    }
+    impl Drop for TrackedChild {
+        fn drop(&mut self) {
+            let mut registry = registry().lock().unwrap();
+            if registry.pids.remove(&self.pid) { let _ = signal(self.pid, "cancel"); }
+            drop(registry);
+            if let Some(child) = &mut self.child { let _ = child.wait(); }
+        }
+    }
+    pub fn spawn(command: &mut Command) -> io::Result<TrackedChild> {
+        let mut registry = registry().lock().unwrap();
+        if registry.closing { return Err(io::Error::other("Application is closing")); }
+        // Never allow a media tool to read the worker's private JSON/cookie pipe.
+        command.stdin(Stdio::null());
+        #[cfg(unix)]
+        { use std::os::unix::process::CommandExt; command.process_group(0); }
+        #[cfg(windows)]
+        let child = super::windows_process::spawn(command)?;
+        #[cfg(not(windows))]
+        let child = command.spawn()?;
+        let pid = child.id();
+        registry.pids.insert(pid);
+        Ok(TrackedChild { child: Some(child), pid })
+    }
+    pub fn output(command: &mut Command) -> io::Result<Output> {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        spawn(command)?.wait_with_output()
+    }
+    pub fn shutdown_media() {
+        let mut registry = registry().lock().unwrap();
+        registry.closing = true;
+        for pid in &registry.pids { let _ = signal(*pid, "cancel"); }
+        // Entries stay registered until their owners reap them.
+    }
+}
+#[cfg(feature = "electron-worker")]
+pub use tracked::{output, shutdown_media, spawn};

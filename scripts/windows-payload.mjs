@@ -44,6 +44,10 @@ export function stagePayload(stage) {
   ])
     copyFileSync(`docs/${name}`, join(stage, name));
   copyFileSync("LICENSE", join(stage, "LICENSE"));
+  stageCrt(stage);
+}
+
+export function stageCrt(stage) {
   // Ship the Microsoft redistributable app-local CRT, so no runtime installer or admin rights are
   // needed. Its folder is named after the Visual Studio toolset (VC143, VC145, ...), so accept any
   // version and take the newest; the debug and onecore variants are not for redistribution here.
