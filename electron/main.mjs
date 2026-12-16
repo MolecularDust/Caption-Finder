@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { WorkerClient } from "./worker-client.mjs";
 import { AccountWindow } from "./account-window.mjs";
+import { pathForFileManager } from "./shell-path.mjs";
 import { commands, trustedSender, sessionSnapshot } from "./security.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -264,7 +265,9 @@ async function start() {
       case "open_youtube":
         return shell.openExternal(await worker.call("normalize_url", args));
       case "reveal":
-        shell.showItemInFolder(await worker.call("completed_path", args));
+        shell.showItemInFolder(
+          pathForFileManager(await worker.call("completed_path", args)),
+        );
         return;
       case "youtube_sign_in_window":
         sessionWindow("https://accounts.google.com/");
@@ -290,7 +293,9 @@ async function start() {
         return;
       }
       case "reveal_preset":
-        shell.showItemInFolder(await worker.call("preset_path", args));
+        shell.showItemInFolder(
+          pathForFileManager(await worker.call("preset_path", args)),
+        );
         return;
       case "import_preset": {
         const result = await dialog.showOpenDialog(main, {
