@@ -218,6 +218,9 @@ function App() {
       found: 0,
     }),
     [local, setLocal] = useState<{
+      request: number;
+      playFrom: number;
+      autoplay: boolean;
       url: string;
       offset: number;
       length: number;
@@ -311,6 +314,8 @@ function App() {
     seekTarget = useRef<SeekTarget | null>(null),
     previewing = useRef<false | "seeking" | "playing">(false),
     token = useRef(crypto.randomUUID()),
+    previewRequest = useRef(0),
+    pendingClips = useRef(new Map<string, Promise<string>>()),
     localVideo = useRef<HTMLVideoElement>(null),
     timeline = useRef<HTMLDivElement>(null);
   // Commands go to the local preview when one is showing, else to YouTube's embedded player.
@@ -469,21 +474,31 @@ function App() {
     return () => window.clearInterval(timer);
   }, [local]);
   // Cuts a small low-resolution copy around the selection and plays it here instead.
-  const loadLocalPreview = async () => {
+  const loadLocalPreview = async (from = start, to = end, autoplay = false) => {
     if (!video || !isDesktop()) return;
     const id = video.id;
-    const a = Math.max(0, start - padding - 30);
-    const b = Math.min(video.duration, a + 179, end + padding + 30);
+    const request = ++previewRequest.current;
+    const playFrom = Math.max(0, from - padding);
+    const a = Math.max(0, playFrom - 30);
+    const b = Math.min(video.duration, a + 179, to + padding + 30);
+    localVideo.current?.pause();
     setLocalStatus("loading");
     try {
-      const path = await invoke<string>("make_preview", { id, start: a, end: b });
-      if (candidateRef.current !== id) return;
+      const key = JSON.stringify([id, a, b]);
+      let clip = pendingClips.current.get(key);
+      if (!clip) {
+        clip = invoke<string>("make_preview", { id, start: a, end: b })
+          .finally(() => pendingClips.current.delete(key));
+        pendingClips.current.set(key, clip);
+      }
+      const path = await clip;
+      if (request !== previewRequest.current || candidateRef.current !== id) return;
       setReady(false);
-      setLocal({ url: previewURL(path), offset: a, length: b - a });
+      setLocal({ request, playFrom, autoplay, url: previewURL(path), offset: a, length: b - a });
       setLocalStatus("");
       setPlayerError("");
     } catch (e) {
-      if (candidateRef.current === id) setLocalStatus(`error:${errText(e)}`);
+      if (request === previewRequest.current && candidateRef.current === id) setLocalStatus(`error:${errText(e)}`);
     }
   };
   const setIn = () => setStart(Math.max(0, Math.min(time, end - 0.01)));
@@ -530,10 +545,35 @@ function App() {
     setStart(Math.max(0, m.start));
     setEnd(Math.min(v.duration, m.end));
     setTime(m.start);
-    if (ready) send("seek", Math.max(0, m.start - padding));
     setMatchStatus(
       t("Matched subtitle segment boundaries. Adjust In/Out as needed."),
     );
+  };
+  const playMatch = (m: Match, v = video, updateFileName = true) => {
+    if (!v) return;
+    selectMatch(m, v, updateFileName);
+    const from = Math.max(0, m.start - padding);
+    if (!local && !localStatus) {
+      if (ready) send("seek", from);
+      return;
+    }
+    const to = Math.min(v.duration, m.end + padding);
+    previewing.current = false;
+    setPreviewActive(false);
+    seekTarget.current = null;
+    const player = localVideo.current;
+    if (
+      local && player && player.readyState >= 1 && !player.error &&
+      from >= local.offset && to <= local.offset + Math.min(local.length, player.duration)
+    ) {
+      ++previewRequest.current;
+      setLocalStatus("");
+      setReady(true);
+      send("seek", from);
+      send("play");
+    } else {
+      void loadLocalPreview(m.start, m.end, true);
+    }
   };
   const matchFilename = (phrase?: string, selectedId?: string) =>
     act(async () => {
@@ -585,7 +625,7 @@ function App() {
         setSelectedMatch(null);
         setPickerOpen(false);
         // A single Look Up match keeps the text already entered in File Name.
-        if (found.length === 1) selectMatch(found[0], v, false);
+        if (found.length === 1) playMatch(found[0], v, false);
         else if (found.length) {
           setMatchStatus(
             t("{count, plural, one {# match} other {# matches}} — choose the occurrence you want.", { count: found.length }),
@@ -641,6 +681,7 @@ function App() {
   const selectResult = (r: SearchResult, autoOpened = false) => {
     playerAutoplay.current = !(autoOpened && !settings.playFirstResult);
     const first = r.matches[0];
+    ++previewRequest.current;
     candidateRef.current = r.video.id;
     matchRequest.current++;
     selectionGeneration.current++;
@@ -1975,18 +2016,20 @@ function App() {
           <div className="player">
             {local ? (
               <video
-                key={local.url}
+                key={local.request}
                 ref={localVideo}
                 src={local.url}
                 controls
                 playsInline
                 onLoadedMetadata={(e) => {
+                  if (local.request !== previewRequest.current) return;
                   const v = e.currentTarget;
                   v.currentTime = Math.max(
                     0,
-                    Math.min(v.duration || 0, playerStart.current - local.offset),
+                    Math.min(v.duration || 0, local.playFrom - local.offset),
                   );
                   playerEvent.current("ready", true);
+                  if (local.autoplay) void v.play().catch(() => {});
                 }}
                 onPlay={() => playerEvent.current("state", 1)}
                 onPause={() => playerEvent.current("state", 2)}
@@ -2478,7 +2521,7 @@ function App() {
                     <button
                       key={`${m.start}-${i}`}
                       aria-pressed={selectedMatch === m}
-                      onClick={() => selectMatch(m)}
+                      onClick={() => playMatch(m)}
                     >
                       {preciseTimestamp(m.start)} – {preciseTimestamp(m.end)}
                     </button>
@@ -2788,7 +2831,7 @@ function App() {
                 const ctx = matchContext(captionCues.current, m);
                 return (
                   <li key={`${m.start}-${i}`}>
-                    <button onClick={() => selectMatch(m)}>
+                    <button onClick={() => playMatch(m)}>
                       <strong>
                         {preciseTimestamp(m.start)} – {preciseTimestamp(m.end)}
                       </strong>
