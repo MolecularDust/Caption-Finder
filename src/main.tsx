@@ -2671,7 +2671,9 @@ function App() {
               className={settings.destination ? undefined : "attention"}
               onClick={() =>
                 act(async () => {
-                  const p = await invoke<string | null>("pick_folder");
+                  const p = await invoke<string | null>("pick_folder", {
+                    destination: settings.destination,
+                  });
                   if (p) await save({ ...settings, destination: p });
                 })
               }

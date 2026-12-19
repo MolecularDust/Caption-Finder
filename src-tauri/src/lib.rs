@@ -229,9 +229,12 @@ fn save_settings(
 }
 #[cfg_attr(feature = "tauri-shell", tauri::command)]
 #[cfg(feature = "tauri-shell")]
-async fn pick_folder() -> Option<String> {
-    rfd::AsyncFileDialog::new()
-        .set_title("Choose download destination")
+async fn pick_folder(destination: Option<String>) -> Option<String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose download destination");
+    if let Some(path) = destination.map(PathBuf::from).filter(|path| path.is_dir()) {
+        dialog = dialog.set_directory(path);
+    }
+    dialog
         .pick_folder()
         .await
         .map(|f| f.path().to_string_lossy().into_owned())

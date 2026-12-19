@@ -10,6 +10,7 @@ import {
   nativeImage,
   net,
 } from "electron";
+import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join, dirname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -239,8 +240,13 @@ async function start() {
       throw new Error("Invalid desktop arguments");
     switch (command) {
       case "pick_folder": {
+        const { destination } = args;
+        const folder = typeof destination === "string" && destination
+          ? await stat(destination).catch(() => null)
+          : null;
         const r = await dialog.showOpenDialog(main, {
           properties: ["openDirectory"],
+          ...(folder?.isDirectory() ? { defaultPath: destination } : {}),
         });
         return r.canceled ? null : r.filePaths[0];
       }
