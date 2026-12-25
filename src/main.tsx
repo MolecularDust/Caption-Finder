@@ -393,7 +393,33 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = settings.appearance;
   }, [settings.appearance]);
+  // Playback can supply the duration even when the separate media lookup fails.
+  const standalone = useRef<{
+    id: string;
+    playbackDetails?: Video;
+    analysisFailed: boolean;
+  } | null>(null);
+  const showStandaloneDetails = (v: Video) => {
+    setVideo(v);
+    setEnd(v.duration);
+    if (!dirtyName.current) setFileName(safeFileName(v.title));
+    setResolution(defaultHeight(v.formats.map((f) => f.height ?? 0)));
+    setMetadataStatus("");
+    setVideos((old) => old.map((item) => item.source === v.url
+      ? { ...item, title: v.title, channel: v.channel, duration: v.duration, loading: false }
+      : item));
+  };
   const onPlayer = (type: string, value: any) => {
+    if (type === "details" && standalone.current && value?.id === standalone.current.id &&
+        value.id === candidateRef.current && Number.isFinite(value.duration) && value.duration > 0) {
+      const details: Video = {
+        id: value.id, url: `https://www.youtube.com/watch?v=${value.id}`,
+        title: String(value.title || value.id), channel: String(value.channel || ""),
+        duration: value.duration, thumbnail: "", formats: [], subtitles: {},
+      };
+      standalone.current.playbackDetails = details;
+      if (standalone.current.analysisFailed && !video) showStandaloneDetails(details);
+    }
     if (type === "time") {
       if (
         !acceptPlayerTime(
@@ -446,7 +472,6 @@ function App() {
                 code: value,
               }),
       );
-      if (!local && localStatus !== "loading") void loadLocalPreview();
     }
   };
   const playerEvent = useRef(onPlayer);
@@ -501,6 +526,9 @@ function App() {
       if (request === previewRequest.current && candidateRef.current === id) setLocalStatus(`error:${errText(e)}`);
     }
   };
+  useEffect(() => {
+    if (video && playerError && !local && !localStatus) void loadLocalPreview();
+  }, [video, playerError]);
   const setIn = () => setStart(Math.max(0, Math.min(time, end - 0.01)));
   const setOut = () =>
     setEnd(Math.min(video?.duration ?? end, Math.max(time, start + 0.01)));
@@ -678,28 +706,24 @@ function App() {
       });
     }
   }, [candidate]);
-  const selectResult = (r: SearchResult, autoOpened = false) => {
-    playerAutoplay.current = !(autoOpened && !settings.playFirstResult);
-    const first = r.matches[0];
+  const activateVideo = (id: string, position: number, autoplay: boolean) => {
+    standalone.current = null;
+    playerAutoplay.current = autoplay;
     ++previewRequest.current;
-    candidateRef.current = r.video.id;
+    candidateRef.current = id;
     matchRequest.current++;
     selectionGeneration.current++;
     dirtyName.current = false;
-    captionCache.current.set(
-      [r.video.id, activeLanguage.current, activeSource.current, settings.browser, settings.cookiesFile].join("|"),
-      { video: r.video, track: r.track },
-    );
-    playerStart.current = Math.max(0, first.start - 2);
-    captionCues.current = r.track.cues;
+    playerStart.current = position;
+    seekTarget.current = null;
     setPickerOpen(false);
     setLocal(null);
     setLocalStatus("");
-    setSelectedId(r.video.id);
-    setCandidate(r.video.id);
+    setSelectedId(id);
+    setCandidate(id);
     setPlayerError("");
     // Reselecting the video already in the player keeps it ready: nothing is reloaded.
-    if (frameVideo.current !== r.video.id || local) setReady(false);
+    if (frameVideo.current !== id || local) setReady(false);
     else send("seek", playerStart.current);
     setPreviewMode(true);
     setPreviewActive(false);
@@ -708,6 +732,15 @@ function App() {
     setMetadataLoading(false);
     setMetadataStatus("");
     setPadding(2);
+  };
+  const selectResult = (r: SearchResult, autoOpened = false) => {
+    const first = r.matches[0];
+    activateVideo(r.video.id, Math.max(0, first.start - 2), !(autoOpened && !settings.playFirstResult));
+    captionCues.current = r.track.cues;
+    captionCache.current.set(
+      [r.video.id, activeLanguage.current, activeSource.current, settings.browser, settings.cookiesFile].join("|"),
+      { video: r.video, track: r.track },
+    );
     setVideo(r.video);
     setMatches(r.matches);
     setResolution(defaultHeight(r.video.formats.map((f) => f.height ?? 0)));
@@ -762,11 +795,14 @@ function App() {
     sources.forEach((s) => removedSources.current.add(s));
     setResults((old) => old.filter((r) => !sources.has(r.source ?? "")));
     const shown = results.find((r) => r.video.id === candidateRef.current);
-    if (shown && sources.has(shown.source ?? "")) {
+    if ((shown && sources.has(shown.source ?? "")) ||
+        (searchMode === "videos" && gone.some((v) => parseVideoLinks(v.source)[0]?.id === candidateRef.current))) {
       matchRequest.current++;
       candidateRef.current = "";
       setSelectedId("");
       setCandidate("");
+      setMetadataStatus("");
+      setMetadataLoading(false);
       setVideo(null);
       setMatches([]);
       setSelectedMatch(null);
@@ -1053,9 +1089,56 @@ function App() {
       lookupNow.current = null;
     };
   }, [channel, searchMode]);
+  const analysisQueue = useRef(Promise.resolve());
+  const openVideo = (link: { id: string; source: string }) => {
+    activateVideo(link.id, 0, true);
+    const opened: NonNullable<typeof standalone.current> = { id: link.id, analysisFailed: false };
+    standalone.current = opened;
+    const generation = selectionGeneration.current;
+    const current = () => generation === selectionGeneration.current && candidateRef.current === link.id;
+    activeSource.current = captionSource;
+    activeLanguage.current = captionLanguage;
+    captionCues.current = [];
+    setVideo(null);
+    setMatches([]);
+    setSelectedMatch(null);
+    setSelectedLine("");
+    setMatchStatus("");
+    setStart(0);
+    setEnd(0);
+    setTime(0);
+    setPadding(0);
+    setFileName("");
+    setFileNameEdited(false);
+    setResetVersion((n) => n + 1);
+    setInValid(true);
+    setOutValid(true);
+    setLengthValid(true);
+    setMetadataLoading(true);
+    setMetadataStatus(t("Loading video…"));
+    // The native analyzer supports one request at a time. Skip superseded selections.
+    analysisQueue.current = analysisQueue.current.then(async () => {
+      if (!current()) return;
+      try {
+        const v = await invoke<Video>("analyze", { url: link.source });
+        if (!current()) return;
+        if (!Number.isFinite(v.duration) || v.duration <= 0)
+          throw Error(t("Choose a finished video with a finite duration."));
+        v.formats ??= [];
+        showStandaloneDetails(v);
+      } catch (e) {
+        if (!current()) return;
+        opened.analysisFailed = true;
+        if (opened.playbackDetails) showStandaloneDetails(opened.playbackDetails);
+        else setMetadataStatus(errText(e));
+      } finally {
+        if (current()) setMetadataLoading(false);
+      }
+    });
+  };
   // Video mode: adds every video link in the text as soon as it is known, then fills in the
   // title and channel as they are looked up.
-  const addVideos = (text: string) => {
+  const addVideos = (text: string, open = !phrase.trim()) => {
     const links = parseVideoLinks(text);
     if (!links.length) {
       setChannelNote(t("Paste a YouTube video link (watch, youtu.be or shorts)."));
@@ -1064,16 +1147,17 @@ function App() {
     setChannelNote("");
     const fresh = links.filter((l) => !videos.some((v) => v.source === l.source));
     setChannel("");
+    if (open) openVideo(links[0]);
     if (!fresh.length) return;
     setVideos((old) => [
       ...old,
       ...fresh.map((l) => ({
         source: l.source,
         title: `youtube.com/watch?v=${l.id}`,
-        loading: true,
+        loading: !(open && l.id === links[0].id),
       })),
     ]);
-    for (const l of fresh)
+    for (const l of fresh.filter((item) => !open || item.id !== links[0].id))
       invoke<{ title: string; channel?: string; duration?: number }>(
         "video_info",
         { url: l.source },
@@ -1154,6 +1238,8 @@ function App() {
     setSettled(0);
     setSelectedId("");
     setCandidate("");
+    setMetadataStatus("");
+    setMetadataLoading(false);
     setVideo(null);
     setMatches([]);
     setSelectedMatch(null);
@@ -1203,7 +1289,12 @@ function App() {
               ? [pending]
               : []),
           ];
-    if (!text) return;
+    if (!text && searchVideos.length) {
+      if (parseVideoLinks(pending).length) addVideos(pending, true);
+      else openVideo(searchVideos[0]);
+      return;
+    }
+    if (!text && searchMode !== "videos") return;
     if (!sources.length) {
       setSearchStatus({
         state: "error",
@@ -1247,6 +1338,8 @@ function App() {
     setSettled(0);
     setSelectedId("");
     setCandidate("");
+    setMetadataStatus("");
+    setMetadataLoading(false);
     setVideo(null);
     setMatches([]);
     setSelectedMatch(null);
@@ -1634,7 +1727,7 @@ function App() {
                   value={phrase}
                   onChange={(e) => setPhrase(e.target.value)}
                   placeholder={t("Enter a word or phrase")}
-                  required
+                  required={searchMode !== "videos"}
                 />
               </label>
               {searchStatus.state === "running" ? (
@@ -1653,7 +1746,7 @@ function App() {
                   className="primary search-button"
                   type="submit"
                 >
-                  {t("Search →")}
+                  {searchMode === "videos" && !phrase.trim() ? t("Open video") : t("Search →")}
                 </button>
               )}
             </div>
