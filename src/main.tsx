@@ -1093,10 +1093,11 @@ function App() {
             ),
           ),
         )
-        .catch((e) => {
-          // A link that can't be read is dropped, with the reason.
-          setVideos((old) => old.filter((v) => v.source !== l.source));
-          setChannelNote(`${l.source}: ${errText(e)}`);
+        .catch(() => {
+          // The URL is enough to search captions when optional display details fail.
+          setVideos((old) => old.map((v) =>
+            v.source === l.source ? { ...v, loading: false } : v,
+          ));
         });
   };
   const submitChannelText = () => {
