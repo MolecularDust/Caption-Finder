@@ -1,11 +1,15 @@
 [
   {
-    "sha256": "9bb324203d02970b70dab6c9f6a48bd5ff185db7859d562cdacd1dc655ccb72a",
-    "version": "2026.11.23",
-    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_arm64.exe",
+    "sha256": "c573b573e0a12d6889ab9c39a96377026cfb31b50503499f9793cca69c0f6c82",
+    "version": "2026.12.06",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_arm64.exe",
     "archive": false,
     "name": "yt-dlp",
-    "asset": "yt-dlp_arm64.exe"
+    "asset": "yt-dlp_arm64.exe",
+    "electronArchive": {
+      "asset": "yt-dlp_win_arm64.zip",
+      "sha256": "ff524d2f4765d60ad5c34b09516bbfcd33a9870b698649c12b22af56e2fbc117"
+    }
   },
   {
     "sha256": "b413b92b735b50c198e8fe3b85af1aa50e29d5f72e229aab701d132286e14cef",
@@ -16,11 +20,11 @@
     "asset": "deno-aarch64-pc-windows-msvc.zip"
   },
   {
-    "sha256": "abe629aab3b029f7a2c392c03f00ef327f3c529ad2998b894cdcc2778f50ca09",
-    "version": "N-129461-ga2c031c450 (BtbN autobuild-2026-12-02-15-56, winarm64-gpl)",
-    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-02-15-56/ffmpeg-N-129461-ga2c031c450-winarm64-gpl.zip",
+    "sha256": "4a559e6cafb8a8344968df945fb3ac397b28fe296503b3af8e1328de6ef6de9d",
+    "version": "N-130956-g65a7c554fe (BtbN autobuild-2026-12-26-12-40, winarm64-gpl)",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-26-12-40/ffmpeg-N-130956-g65a7c554fe-winarm64-gpl.zip",
     "archive": true,
     "name": "ffmpeg",
-    "asset": "ffmpeg-N-129461-ga2c031c450-winarm64-gpl.zip"
+    "asset": "ffmpeg-N-130956-g65a7c554fe-winarm64-gpl.zip"
   }
 ]

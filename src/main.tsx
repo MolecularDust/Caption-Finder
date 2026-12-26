@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke, isDesktop, listen, previewURL } from "./desktop";
 import {
   safeFileName,
   fileNameNeedsFix,
@@ -27,6 +26,7 @@ import {
 import {
   findSubtitleMatches,
   matchContext,
+  matchLine,
   type Cue,
   defaultHeight,
   type Match,
@@ -218,6 +218,9 @@ function App() {
       found: 0,
     }),
     [local, setLocal] = useState<{
+      request: number;
+      playFrom: number;
+      autoplay: boolean;
       url: string;
       offset: number;
       length: number;
@@ -230,7 +233,7 @@ function App() {
     [selectedLine, setSelectedLine] = useState(""),
     [candidate, setCandidate] = useState(""),
     [matches, setMatches] = useState<Match[]>([]),
-    [matchChosen, setMatchChosen] = useState(false),
+    [selectedMatch, setSelectedMatch] = useState<Match | null>(null),
     [pickerOpen, setPickerOpen] = useState(false),
     [matchStatus, setMatchStatus] = useState(""),
     [fileName, setFileName] = useState(""),
@@ -311,6 +314,8 @@ function App() {
     seekTarget = useRef<SeekTarget | null>(null),
     previewing = useRef<false | "seeking" | "playing">(false),
     token = useRef(crypto.randomUUID()),
+    previewRequest = useRef(0),
+    pendingClips = useRef(new Map<string, Promise<string>>()),
     localVideo = useRef<HTMLVideoElement>(null),
     timeline = useRef<HTMLDivElement>(null);
   // Commands go to the local preview when one is showing, else to YouTube's embedded player.
@@ -351,7 +356,7 @@ function App() {
     }
   };
   useEffect(() => {
-    if (!isTauri()) {
+    if (!isDesktop()) {
       setOrigin(window.location.origin);
       setMatchStatus(
         t("Browser preview: open the desktop app for subtitle matching and downloads."),
@@ -388,7 +393,33 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = settings.appearance;
   }, [settings.appearance]);
+  // Playback can supply the duration even when the separate media lookup fails.
+  const standalone = useRef<{
+    id: string;
+    playbackDetails?: Video;
+    analysisFailed: boolean;
+  } | null>(null);
+  const showStandaloneDetails = (v: Video) => {
+    setVideo(v);
+    setEnd(v.duration);
+    if (!dirtyName.current) setFileName(safeFileName(v.title));
+    setResolution(defaultHeight(v.formats.map((f) => f.height ?? 0)));
+    setMetadataStatus("");
+    setVideos((old) => old.map((item) => item.source === v.url
+      ? { ...item, title: v.title, channel: v.channel, duration: v.duration, loading: false }
+      : item));
+  };
   const onPlayer = (type: string, value: any) => {
+    if (type === "details" && standalone.current && value?.id === standalone.current.id &&
+        value.id === candidateRef.current && Number.isFinite(value.duration) && value.duration > 0) {
+      const details: Video = {
+        id: value.id, url: `https://www.youtube.com/watch?v=${value.id}`,
+        title: String(value.title || value.id), channel: String(value.channel || ""),
+        duration: value.duration, thumbnail: "", formats: [], subtitles: {},
+      };
+      standalone.current.playbackDetails = details;
+      if (standalone.current.analysisFailed && !video) showStandaloneDetails(details);
+    }
     if (type === "time") {
       if (
         !acceptPlayerTime(
@@ -441,7 +472,6 @@ function App() {
                 code: value,
               }),
       );
-      if (!local && localStatus !== "loading") void loadLocalPreview();
     }
   };
   const playerEvent = useRef(onPlayer);
@@ -469,23 +499,36 @@ function App() {
     return () => window.clearInterval(timer);
   }, [local]);
   // Cuts a small low-resolution copy around the selection and plays it here instead.
-  const loadLocalPreview = async () => {
-    if (!video || !isTauri()) return;
+  const loadLocalPreview = async (from = start, to = end, autoplay = false) => {
+    if (!video || !isDesktop()) return;
     const id = video.id;
-    const a = Math.max(0, start - padding - 30);
-    const b = Math.min(video.duration, a + 179, end + padding + 30);
+    const request = ++previewRequest.current;
+    const playFrom = Math.max(0, from - padding);
+    const a = Math.max(0, playFrom - 30);
+    const b = Math.min(video.duration, a + 179, to + padding + 30);
+    localVideo.current?.pause();
     setLocalStatus("loading");
     try {
-      const path = await invoke<string>("make_preview", { id, start: a, end: b });
-      if (candidateRef.current !== id) return;
+      const key = JSON.stringify([id, a, b]);
+      let clip = pendingClips.current.get(key);
+      if (!clip) {
+        clip = invoke<string>("make_preview", { id, start: a, end: b })
+          .finally(() => pendingClips.current.delete(key));
+        pendingClips.current.set(key, clip);
+      }
+      const path = await clip;
+      if (request !== previewRequest.current || candidateRef.current !== id) return;
       setReady(false);
-      setLocal({ url: convertFileSrc(path), offset: a, length: b - a });
+      setLocal({ request, playFrom, autoplay, url: previewURL(path), offset: a, length: b - a });
       setLocalStatus("");
       setPlayerError("");
     } catch (e) {
-      if (candidateRef.current === id) setLocalStatus(`error:${errText(e)}`);
+      if (request === previewRequest.current && candidateRef.current === id) setLocalStatus(`error:${errText(e)}`);
     }
   };
+  useEffect(() => {
+    if (video && playerError && !local && !localStatus) void loadLocalPreview();
+  }, [video, playerError]);
   const setIn = () => setStart(Math.max(0, Math.min(time, end - 0.01)));
   const setOut = () =>
     setEnd(Math.min(video?.duration ?? end, Math.max(time, start + 0.01)));
@@ -513,9 +556,15 @@ function App() {
     await invoke("save_settings", { settings: next });
     setSettings(next);
   };
-  const selectMatch = (m: Match, v = video) => {
+  const selectMatch = (m: Match, v = video, updateFileName = true) => {
     if (!v) return;
-    setMatchChosen(true);
+    const line = matchLine(captionCues.current, m) || m.text;
+    setSelectedLine(line);
+    if (updateFileName) {
+      setFileName(safeFileName(line).slice(0, 90));
+      setFileNameEdited(true);
+    }
+    setSelectedMatch(m);
     setPickerOpen(false);
     setResetVersion((n) => n + 1);
     setInValid(true);
@@ -524,17 +573,42 @@ function App() {
     setStart(Math.max(0, m.start));
     setEnd(Math.min(v.duration, m.end));
     setTime(m.start);
-    if (ready) send("seek", Math.max(0, m.start - padding));
     setMatchStatus(
       t("Matched subtitle segment boundaries. Adjust In/Out as needed."),
     );
+  };
+  const playMatch = (m: Match, v = video, updateFileName = true) => {
+    if (!v) return;
+    selectMatch(m, v, updateFileName);
+    const from = Math.max(0, m.start - padding);
+    if (!local && !localStatus) {
+      if (ready) send("seek", from);
+      return;
+    }
+    const to = Math.min(v.duration, m.end + padding);
+    previewing.current = false;
+    setPreviewActive(false);
+    seekTarget.current = null;
+    const player = localVideo.current;
+    if (
+      local && player && player.readyState >= 1 && !player.error &&
+      from >= local.offset && to <= local.offset + Math.min(local.length, player.duration)
+    ) {
+      ++previewRequest.current;
+      setLocalStatus("");
+      setReady(true);
+      send("seek", from);
+      send("play");
+    } else {
+      void loadLocalPreview(m.start, m.end, true);
+    }
   };
   const matchFilename = (phrase?: string, selectedId?: string) =>
     act(async () => {
       const text = (phrase ?? fileName).trim(),
         id = selectedId ?? candidateRef.current;
       if (!id || !text) return;
-      if (!isTauri()) {
+      if (!isDesktop()) {
         setMatchStatus(t("Open the desktop app to retrieve and match subtitles."));
         return;
       }
@@ -576,9 +650,10 @@ function App() {
         setVideo(v);
         setResolution(defaultHeight(v.formats.map((f) => f.height ?? 0)));
         setMatches(found);
-        setMatchChosen(false);
+        setSelectedMatch(null);
         setPickerOpen(false);
-        if (found.length === 1) selectMatch(found[0], v);
+        // A single Look Up match keeps the text already entered in File Name.
+        if (found.length === 1) playMatch(found[0], v, false);
         else if (found.length) {
           setMatchStatus(
             t("{count, plural, one {# match} other {# matches}} — choose the occurrence you want.", { count: found.length }),
@@ -631,28 +706,24 @@ function App() {
       });
     }
   }, [candidate]);
-  const selectResult = (r: SearchResult, autoOpened = false) => {
-    playerAutoplay.current = !(autoOpened && !settings.playFirstResult);
-    const first = r.matches[0];
-    candidateRef.current = r.video.id;
+  const activateVideo = (id: string, position: number, autoplay: boolean) => {
+    standalone.current = null;
+    playerAutoplay.current = autoplay;
+    ++previewRequest.current;
+    candidateRef.current = id;
     matchRequest.current++;
     selectionGeneration.current++;
     dirtyName.current = false;
-    captionCache.current.set(
-      [r.video.id, activeLanguage.current, activeSource.current, settings.browser, settings.cookiesFile].join("|"),
-      { video: r.video, track: r.track },
-    );
-    playerStart.current = Math.max(0, first.start - 2);
-    captionCues.current = r.track.cues;
+    playerStart.current = position;
+    seekTarget.current = null;
     setPickerOpen(false);
     setLocal(null);
     setLocalStatus("");
-    setSelectedId(r.video.id);
-    setCandidate(r.video.id);
-    setSelectedLine(r.line);
+    setSelectedId(id);
+    setCandidate(id);
     setPlayerError("");
     // Reselecting the video already in the player keeps it ready: nothing is reloaded.
-    if (frameVideo.current !== r.video.id || local) setReady(false);
+    if (frameVideo.current !== id || local) setReady(false);
     else send("seek", playerStart.current);
     setPreviewMode(true);
     setPreviewActive(false);
@@ -661,11 +732,18 @@ function App() {
     setMetadataLoading(false);
     setMetadataStatus("");
     setPadding(2);
+  };
+  const selectResult = (r: SearchResult, autoOpened = false) => {
+    const first = r.matches[0];
+    activateVideo(r.video.id, Math.max(0, first.start - 2), !(autoOpened && !settings.playFirstResult));
+    captionCues.current = r.track.cues;
+    captionCache.current.set(
+      [r.video.id, activeLanguage.current, activeSource.current, settings.browser, settings.cookiesFile].join("|"),
+      { video: r.video, track: r.track },
+    );
     setVideo(r.video);
     setMatches(r.matches);
     setResolution(defaultHeight(r.video.formats.map((f) => f.height ?? 0)));
-    setFileName(safeFileName(r.line).slice(0, 90));
-    setFileNameEdited(true);
     selectMatch(first, r.video);
   };
   // The caption kind a search was started with, so its results and the video later opened
@@ -717,13 +795,17 @@ function App() {
     sources.forEach((s) => removedSources.current.add(s));
     setResults((old) => old.filter((r) => !sources.has(r.source ?? "")));
     const shown = results.find((r) => r.video.id === candidateRef.current);
-    if (shown && sources.has(shown.source ?? "")) {
+    if ((shown && sources.has(shown.source ?? "")) ||
+        (searchMode === "videos" && gone.some((v) => parseVideoLinks(v.source)[0]?.id === candidateRef.current))) {
       matchRequest.current++;
       candidateRef.current = "";
       setSelectedId("");
       setCandidate("");
+      setMetadataStatus("");
+      setMetadataLoading(false);
       setVideo(null);
       setMatches([]);
+      setSelectedMatch(null);
       setSelectedLine("");
       setFileName("");
       setLocal(null);
@@ -761,7 +843,7 @@ function App() {
       });
   // Files can change under the app (Finder), so look again whenever the window comes forward.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     const again = () => void refreshPresets();
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
@@ -826,7 +908,7 @@ function App() {
     removeChannels(items.filter((c) => own.has(c.source)));
   };
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     void (async () => {
       // Presets saved by earlier versions lived in the browser storage; move them to files.
       try {
@@ -881,7 +963,7 @@ function App() {
   }, [presetMenu, chipMenu, areaMenu]);
   // Each mode has its own presets: reload them when the mode changes.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     setPresets([]);
     let saved: string[] | null = null;
     try {
@@ -949,9 +1031,9 @@ function App() {
     lookupNow.current = null;
     setChannelNote("");
     setLookingUpVideo(video);
-    if (isTauri()) void invoke("cancel_channel_lookups");
+    if (isDesktop()) void invoke("cancel_channel_lookups");
     if (
-      !isTauri() ||
+      !isDesktop() ||
       searchMode === "videos" ||
       (!video && (text.length < 2 || looksLikeChannel(text)))
     ) {
@@ -1007,9 +1089,56 @@ function App() {
       lookupNow.current = null;
     };
   }, [channel, searchMode]);
+  const analysisQueue = useRef(Promise.resolve());
+  const openVideo = (link: { id: string; source: string }) => {
+    activateVideo(link.id, 0, true);
+    const opened: NonNullable<typeof standalone.current> = { id: link.id, analysisFailed: false };
+    standalone.current = opened;
+    const generation = selectionGeneration.current;
+    const current = () => generation === selectionGeneration.current && candidateRef.current === link.id;
+    activeSource.current = captionSource;
+    activeLanguage.current = captionLanguage;
+    captionCues.current = [];
+    setVideo(null);
+    setMatches([]);
+    setSelectedMatch(null);
+    setSelectedLine("");
+    setMatchStatus("");
+    setStart(0);
+    setEnd(0);
+    setTime(0);
+    setPadding(0);
+    setFileName("");
+    setFileNameEdited(false);
+    setResetVersion((n) => n + 1);
+    setInValid(true);
+    setOutValid(true);
+    setLengthValid(true);
+    setMetadataLoading(true);
+    setMetadataStatus(t("Loading video…"));
+    // The native analyzer supports one request at a time. Skip superseded selections.
+    analysisQueue.current = analysisQueue.current.then(async () => {
+      if (!current()) return;
+      try {
+        const v = await invoke<Video>("analyze", { url: link.source });
+        if (!current()) return;
+        if (!Number.isFinite(v.duration) || v.duration <= 0)
+          throw Error(t("Choose a finished video with a finite duration."));
+        v.formats ??= [];
+        showStandaloneDetails(v);
+      } catch (e) {
+        if (!current()) return;
+        opened.analysisFailed = true;
+        if (opened.playbackDetails) showStandaloneDetails(opened.playbackDetails);
+        else setMetadataStatus(errText(e));
+      } finally {
+        if (current()) setMetadataLoading(false);
+      }
+    });
+  };
   // Video mode: adds every video link in the text as soon as it is known, then fills in the
   // title and channel as they are looked up.
-  const addVideos = (text: string) => {
+  const addVideos = (text: string, open = !phrase.trim()) => {
     const links = parseVideoLinks(text);
     if (!links.length) {
       setChannelNote(t("Paste a YouTube video link (watch, youtu.be or shorts)."));
@@ -1018,16 +1147,17 @@ function App() {
     setChannelNote("");
     const fresh = links.filter((l) => !videos.some((v) => v.source === l.source));
     setChannel("");
+    if (open) openVideo(links[0]);
     if (!fresh.length) return;
     setVideos((old) => [
       ...old,
       ...fresh.map((l) => ({
         source: l.source,
         title: `youtube.com/watch?v=${l.id}`,
-        loading: true,
+        loading: !(open && l.id === links[0].id),
       })),
     ]);
-    for (const l of fresh)
+    for (const l of fresh.filter((item) => !open || item.id !== links[0].id))
       invoke<{ title: string; channel?: string; duration?: number }>(
         "video_info",
         { url: l.source },
@@ -1047,10 +1177,11 @@ function App() {
             ),
           ),
         )
-        .catch((e) => {
-          // A link that can't be read is dropped, with the reason.
-          setVideos((old) => old.filter((v) => v.source !== l.source));
-          setChannelNote(`${l.source}: ${errText(e)}`);
+        .catch(() => {
+          // The URL is enough to search captions when optional display details fail.
+          setVideos((old) => old.map((v) =>
+            v.source === l.source ? { ...v, loading: false } : v,
+          ));
         });
   };
   const submitChannelText = () => {
@@ -1107,8 +1238,11 @@ function App() {
     setSettled(0);
     setSelectedId("");
     setCandidate("");
+    setMetadataStatus("");
+    setMetadataLoading(false);
     setVideo(null);
     setMatches([]);
+    setSelectedMatch(null);
     setSelectedLine("");
     setFileName("");
     setLocal(null);
@@ -1155,7 +1289,12 @@ function App() {
               ? [pending]
               : []),
           ];
-    if (!text) return;
+    if (!text && searchVideos.length) {
+      if (parseVideoLinks(pending).length) addVideos(pending, true);
+      else openVideo(searchVideos[0]);
+      return;
+    }
+    if (!text && searchMode !== "videos") return;
     if (!sources.length) {
       setSearchStatus({
         state: "error",
@@ -1172,7 +1311,7 @@ function App() {
       });
       return;
     }
-    if (!isTauri()) {
+    if (!isDesktop()) {
       setSearchStatus({
         state: "error",
         scanned: 0,
@@ -1199,8 +1338,11 @@ function App() {
     setSettled(0);
     setSelectedId("");
     setCandidate("");
+    setMetadataStatus("");
+    setMetadataLoading(false);
     setVideo(null);
     setMatches([]);
+    setSelectedMatch(null);
     setSelectedLine("");
     setFileName("");
     if (searchMode === "videos") {
@@ -1288,7 +1430,7 @@ function App() {
   // macOS can refuse this app access to a browser's cookies; ask, and recheck when the user
   // comes back from System Settings.
   const checkBrowserAccess = (browser: string) => {
-    if (!isTauri() || !browser || browser === "app") {
+    if (!isDesktop() || !browser || browser === "app") {
       setBrowserAccess("");
       return;
     }
@@ -1298,7 +1440,7 @@ function App() {
   };
   // The app's own YouTube session works only once the user has signed in inside the app.
   const checkAppSession = () => {
-    if (!isTauri() || settings.browser !== "app") {
+    if (!isDesktop() || settings.browser !== "app") {
       setAppSession(null);
       return;
     }
@@ -1341,7 +1483,7 @@ function App() {
     lengthValid &&
     inValid &&
     outValid &&
-    (matches.length <= 1 || matchChosen) &&
+    (matches.length <= 1 || selectedMatch !== null) &&
     validSection(start, end, video.duration);
   const enqueue = () =>
     act(async () => {
@@ -1585,7 +1727,7 @@ function App() {
                   value={phrase}
                   onChange={(e) => setPhrase(e.target.value)}
                   placeholder={t("Enter a word or phrase")}
-                  required
+                  required={searchMode !== "videos"}
                 />
               </label>
               {searchStatus.state === "running" ? (
@@ -1604,7 +1746,7 @@ function App() {
                   className="primary search-button"
                   type="submit"
                 >
-                  {t("Search →")}
+                  {searchMode === "videos" && !phrase.trim() ? t("Open video") : t("Search →")}
                 </button>
               )}
             </div>
@@ -1968,18 +2110,20 @@ function App() {
           <div className="player">
             {local ? (
               <video
-                key={local.url}
+                key={local.request}
                 ref={localVideo}
                 src={local.url}
                 controls
                 playsInline
                 onLoadedMetadata={(e) => {
+                  if (local.request !== previewRequest.current) return;
                   const v = e.currentTarget;
                   v.currentTime = Math.max(
                     0,
-                    Math.min(v.duration || 0, playerStart.current - local.offset),
+                    Math.min(v.duration || 0, local.playFrom - local.offset),
                   );
                   playerEvent.current("ready", true);
+                  if (local.autoplay) void v.play().catch(() => {});
                 }}
                 onPlay={() => playerEvent.current("state", 1)}
                 onPause={() => playerEvent.current("state", 2)}
@@ -2387,7 +2531,7 @@ function App() {
                       setOutValid(true);
                       setLengthValid(true);
                       setMatches([]);
-                      setMatchChosen(false);
+                      setSelectedMatch(null);
                       setResetVersion((n) => n + 1);
                       setMatchStatus(t("Full video selected."));
                     }}
@@ -2423,9 +2567,9 @@ function App() {
                     onChange={(e) => {
                       dirtyName.current = true;
                       matchRequest.current++;
-                      setMatchChosen(false);
                       setFileName(e.target.value);
                       setMatches([]);
+                      setSelectedMatch(null);
                       setFileNameEdited(true);
                     }}
                     onBlur={() => {
@@ -2470,7 +2614,8 @@ function App() {
                   {matches.map((m, i) => (
                     <button
                       key={`${m.start}-${i}`}
-                      onClick={() => selectMatch(m)}
+                      aria-pressed={selectedMatch === m}
+                      onClick={() => playMatch(m)}
                     >
                       {preciseTimestamp(m.start)} – {preciseTimestamp(m.end)}
                     </button>
@@ -2620,7 +2765,9 @@ function App() {
               className={settings.destination ? undefined : "attention"}
               onClick={() =>
                 act(async () => {
-                  const p = await invoke<string | null>("pick_folder");
+                  const p = await invoke<string | null>("pick_folder", {
+                    destination: settings.destination,
+                  });
                   if (p) await save({ ...settings, destination: p });
                 })
               }
@@ -2780,7 +2927,7 @@ function App() {
                 const ctx = matchContext(captionCues.current, m);
                 return (
                   <li key={`${m.start}-${i}`}>
-                    <button onClick={() => selectMatch(m)}>
+                    <button onClick={() => playMatch(m)}>
                       <strong>
                         {preciseTimestamp(m.start)} – {preciseTimestamp(m.end)}
                       </strong>

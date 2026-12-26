@@ -60,7 +60,7 @@ Type a phrase, point the app at one channel, several channels, or a list of vide
 
 ## Install (Windows)
 
-Get the setup from the [releases page](https://github.com/MolecularDust/Caption-Finder/releases): `Caption-Finder-Setup_<version>_x64.exe`. It needs Windows 11 on an x64 PC. The WebView2 runtime that the app uses is included in Windows 11.
+Get the setup for your Windows PC from the [releases page](https://github.com/MolecularDust/Caption-Finder/releases). The Electron installer offers regular installation and portable mode.
 
 1. Close Caption Finder if it is running.
 2. Double-click the setup. Windows may warn that the app is from an unknown publisher, because it is not code-signed. Click **More info**, then **Run anyway**.
@@ -146,6 +146,8 @@ On Windows, caches and the media log (`logs\media.jsonl`, which holds only safe 
 Presets live outside the app's own folders on purpose: a reset or a reinstall leaves them alone. The app never deletes or overwrites a preset file without asking; replacing one keeps the old version beside it as `<name>.json.bak`.
 
 ## Development
+
+Electron development and packaging instructions are in [docs/ELECTRON.md](docs/ELECTRON.md).
 
 Caption Finder is a [Tauri](https://tauri.app) desktop app (React and TypeScript in the window, Rust behind it) that drives [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg. Windows 11 (x64) and macOS (Apple silicon) both work; see [Windows](#windows).
 
