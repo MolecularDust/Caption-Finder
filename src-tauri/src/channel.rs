@@ -85,7 +85,7 @@ pub fn video_info(settings: Settings, url: &str) -> Result<Value, String> {
         "--",
         &video,
     ]);
-    let o = run_lookup(&mut c).map_err(|_| "Cannot start yt-dlp")?;
+    let o = platform::output(&mut c).map_err(|_| "Cannot start yt-dlp")?;
     let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
     crate::diagnostics::log(
         crate::diagnostics::Stage::ChannelList,

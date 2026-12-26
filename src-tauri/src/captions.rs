@@ -132,6 +132,13 @@ pub fn retrieve(
     }
     let raw = o.stdout;
     let v: Value = serde_json::from_slice(&raw).map_err(|_| "Invalid caption metadata")?;
+    // With --ignore-no-formats-error yt-dlp can return partial metadata and exit zero.
+    if v["duration"].as_f64().unwrap_or_default() <= 0. {
+        let diagnostic = String::from_utf8_lossy(&o.stderr);
+        if diagnostic.to_lowercase().contains("sign in to confirm") {
+            return Err(format!("Caption request: {}", safe_error(&diagnostic)));
+        }
+    }
     let value = download_track(&v, &normalized, &language, &source, &settings, cache)?;
     Ok((value, raw))
 }

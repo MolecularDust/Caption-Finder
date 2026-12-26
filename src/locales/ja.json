@@ -205,6 +205,8 @@
   "Only YouTube video links are supported": "YouTube の動画リンクのみ対応しています",
   "Only failed downloads can be retried": "再試行できるのは失敗したダウンロードのみです",
   "Open Account & Settings": "アカウントと設定を開く",
+  "Loading video…": "動画を読み込み中…",
+  "Open video": "動画を開く",
   "Open in YouTube ↗": "YouTube で開く ↗",
   "Open privacy settings": "プライバシー設定を開く",
   "Open the desktop app to retrieve and match subtitles.": "字幕の取得と照合にはデスクトップアプリを開いてください。",
