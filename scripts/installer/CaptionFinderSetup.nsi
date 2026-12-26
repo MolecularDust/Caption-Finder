@@ -22,11 +22,7 @@ Unicode true
   !define VERSION "0.1.0"
 !endif
 
-!ifdef ELECTRON_APP
-  !define APPNAME "Caption Finder Electron"
-!else
-  !define APPNAME "Caption Finder"
-!endif
+!define APPNAME "Caption Finder"
 !define EXE "${APPNAME}.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
 !define DEFAULT_INSTDIR "$LOCALAPPDATA\Programs\${APPNAME}"

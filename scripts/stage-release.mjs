@@ -21,7 +21,7 @@ let input;
 if (process.platform === "win32")
   input = join(
     "dist-electron",
-    artifactName(process.platform, process.arch, version).replace("-Setup_", "-Electron-Setup_"),
+    artifactName(process.platform, process.arch, version),
   );
 else if (process.platform === "darwin")
   input =

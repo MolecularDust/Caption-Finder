@@ -133,17 +133,16 @@ if (action === "package") {
       "dist-electron",
       process.arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked",
     );
-    if (!existsSync(join(payload, "Caption Finder Electron.exe")))
+    if (!existsSync(join(payload, "Caption Finder.exe")))
       throw new Error("Missing packaged Electron payload");
     run(
       makensis,
       [
-        "/DELECTRON_APP",
         "/DPAYLOAD=" + payload,
         "/DOUTFILE=" +
           resolve(
             "dist-electron",
-            "Caption-Finder-Electron-Setup_" +
+            "Caption-Finder-Setup_" +
               version +
               "_Windows_" +
               process.arch +

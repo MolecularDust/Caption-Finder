@@ -1,6 +1,6 @@
 module.exports = {
   appId: "com.mike.captionfinder.electron",
-  productName: "Caption Finder Electron",
+  productName: process.platform === "win32" ? "Caption Finder" : "Caption Finder Electron",
   directories: { output: "dist-electron" },
   files: [
     "dist/**/*",
