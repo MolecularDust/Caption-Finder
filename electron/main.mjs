@@ -28,7 +28,7 @@ import { commands, trustedSender, sessionSnapshot } from "./security.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Separate app identity/profile during migration: never open or import the Tauri WebView profile.
-app.setName("Caption Finder Electron");
+app.setName(process.platform === "win32" ? "Caption Finder" : "Caption Finder Electron");
 const portableDirectory =
   process.platform === "win32"
     ? process.env.PORTABLE_EXECUTABLE_DIR ||

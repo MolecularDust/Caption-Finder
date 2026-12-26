@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   copyFileSync,
 } from "node:fs";
@@ -133,11 +134,11 @@ if (action === "package") {
       "dist-electron",
       process.arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked",
     );
-    if (!existsSync(join(payload, "Caption Finder.exe")))
-      throw new Error("Missing packaged Electron payload");
+    renameSync(join(payload, "Caption Finder.exe"), join(payload, "CaptionFinder.exe"));
     run(
       makensis,
       [
+        "/DEXE=CaptionFinder.exe",
         "/DPAYLOAD=" + payload,
         "/DOUTFILE=" +
           resolve(

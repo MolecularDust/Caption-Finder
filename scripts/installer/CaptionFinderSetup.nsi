@@ -23,7 +23,9 @@ Unicode true
 !endif
 
 !define APPNAME "Caption Finder"
-!define EXE "${APPNAME}.exe"
+!ifndef EXE
+  !define EXE "${APPNAME}.exe"
+!endif
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
 !define DEFAULT_INSTDIR "$LOCALAPPDATA\Programs\${APPNAME}"
 
